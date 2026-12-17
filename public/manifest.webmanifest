@@ -1,0 +1,13 @@
+
+{
+  "name": "Samantha AI",
+  "short_name": "Samantha",
+  "description": "Your Hybrid AI Personal Assistant",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#080d19",
+  "theme_color": "#080d19",
+  "icons": []
+}
