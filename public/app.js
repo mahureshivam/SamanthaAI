@@ -79,6 +79,10 @@ async function sendMessage() {
   const settings = getSettings();
   const file = attachment;
 
+const history = JSON.parse(
+  localStorage.getItem("sam_history") || "[]"
+).slice(-20);
+
   input.value = "";
   attachment = null;
   $("attachmentPreview").textContent = "";
@@ -98,6 +102,7 @@ async function sendMessage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message,
+        history,
         provider: settings.provider,
         accessCode: settings.accessCode,
         attachment: file
