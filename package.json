@@ -1,0 +1,14 @@
+
+{
+  "name": "samantha-ai",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Samantha AI Hybrid Personal Assistant",
+  "scripts": {
+    "dev": "wrangler pages dev public",
+    "deploy": "wrangler pages deploy public"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
