@@ -103,7 +103,7 @@ async function callGemini(prompt, image, env) {
     return json({ error: "Gemini API key is not configured." }, 503);
   }
 
-  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
   const parts = [{ text: prompt }];
 
