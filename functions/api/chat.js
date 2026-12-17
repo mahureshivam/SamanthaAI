@@ -52,6 +52,9 @@ export async function onRequestPost({ request, env }) {
 async function handleRequest(body, env) {
   const provider = body.provider || "gemini";
   const message = String(body.message || "").trim();
+  const history = Array.isArray(body.history)
+  ? body.history.slice(-20)
+  : [];
   const attachment = body.attachment;
 
   if (!message && !attachment) {
@@ -77,15 +80,36 @@ async function handleRequest(body, env) {
     }
   }
 
+  
+  const conversation = history
+    .filter(item =>
+      item &&
+      ["user", "assistant"].includes(item.role) &&
+      typeof item.content === "string"
+    )
+    .map(item => ({
+      role: item.role,
+      content: item.content.slice(0, 4000)
+    }));
+
   const prompt = [
     "You are Samantha, a helpful and intelligent Hybrid AI personal assistant.",
     "Be friendly, accurate, clear and honest.",
     "Reply in the user's language.",
+    "Use the conversation history to understand context.",
+    "Never claim to remember information that is not in the supplied history.",
     "Never claim to perform actions you have not actually performed.",
     "",
+    "Conversation history:",
+    ...conversation.map(item =>
+      (item.role === "user" ? "User: " : "Samantha: ") + item.content
+    ),
+    "",
+    "Current user message:",
     message,
     attachmentText
   ].join("\n");
+
 
   if (provider === "gemini") {
     return await callGemini(prompt, imageData, env);
