@@ -1,0 +1,76 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#080d19">
+  <meta name="description" content="Samantha AI - Your Hybrid AI Personal Assistant">
+  <title>Samantha AI</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">S</div>
+        <div>
+          <h1>Samantha AI</h1>
+          <span id="status">Hybrid AI Assistant</span>
+        </div>
+      </div>
+      <button id="settingsBtn" class="icon-btn" aria-label="Settings">⚙</button>
+    </header>
+
+    <main>
+      <section class="welcome" id="welcome">
+        <div class="orb">✦</div>
+        <h2>Hello, I'm Samantha.</h2>
+        <p>Your personal AI assistant. What can I help you with?</p>
+      </section>
+
+      <section id="chat" class="chat" aria-live="polite"></section>
+    </main>
+
+    <div class="composer">
+      <div id="attachmentPreview"></div>
+      <div class="input-row">
+        <button id="fileBtn" class="icon-btn" aria-label="Attach file">＋</button>
+        <input id="fileInput" type="file" hidden accept="image/*,.txt,.md,.csv,.json,.html,.log">
+        <textarea id="messageInput" rows="1" placeholder="Message Samantha..."></textarea>
+        <button id="voiceBtn" class="icon-btn" aria-label="Voice input">🎙</button>
+        <button id="sendBtn" class="send-btn" aria-label="Send">➤</button>
+      </div>
+      <p class="disclaimer">Samantha AI can make mistakes. Verify important information.</p>
+    </div>
+  </div>
+
+  <dialog id="settingsDialog">
+    <div class="dialog-header">
+      <h2>Settings</h2>
+      <button id="closeSettings" class="icon-btn">✕</button>
+    </div>
+
+    <label for="provider">AI Provider</label>
+    <select id="provider">
+      <option value="gemini">Google Gemini</option>
+      <option value="openai">OpenAI compatible</option>
+    </select>
+
+    <label for="accessCode">Access code (if configured)</label>
+    <input id="accessCode" type="password" placeholder="Access code">
+
+    <label for="memoryToggle">Local memory</label>
+    <select id="memoryToggle">
+      <option value="on">Enabled</option>
+      <option value="off">Disabled</option>
+    </select>
+
+    <button id="saveSettings" class="primary-btn">Save settings</button>
+    <button id="clearChat" class="danger-btn">Clear conversation</button>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
