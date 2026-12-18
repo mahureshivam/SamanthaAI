@@ -44,7 +44,7 @@ async function openAI(messages,env,system,image){
 }
 async function gemini(messages,env,system,image){
  if(!env.GEMINI_API_KEY)throw new Error("Gemini key is not configured on the server.");
- const model=env.GEMINI_MODEL||"gemini-2.5-flash";
+ const model=env.GEMINI_MODEL||"gemini-3.5-flash-lite";
  const contents=messages.map((m,i)=>{
   const parts=[{text:m.content}];
   if(image&&i===messages.length-1&&m.role==="user")parts.push({inlineData:{mimeType:image.mimeType,data:image.data}});
