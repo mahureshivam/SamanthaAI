@@ -1,0 +1,6 @@
+{
+  "appId": "ai.samantha.assistant",
+  "appName": "Samantha AI Ultimate",
+  "webDir": "public",
+  "bundledWebRuntime": false
+}

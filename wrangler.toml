@@ -1,4 +1,11 @@
+name = "samantha-ai-ultimate"
+compatibility_date = "2026-12-16"
+pages_build_output_dir = "public"
 
-name = "samantha-ai"
-pages_build_output_dir = "./public"
-compatibility_date = "2026-12-17"
+# Add secrets/variables in Cloudflare dashboard:
+# SAMANTHA_ACCESS_CODE (secret)
+# OPENAI_API_KEY (secret)
+# OPENAI_BASE_URL (variable, optional)
+# OPENAI_MODEL (variable, optional)
+# GEMINI_API_KEY (secret, optional)
+# GEMINI_MODEL (variable, optional)
