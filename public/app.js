@@ -1,25 +1,190 @@
 
-const $ = (id) => document.getElementById(id);
+const $ = id => document.getElementById(id);
 
 const chat = $("chat");
 const input = $("messageInput");
 const sendBtn = $("sendBtn");
 const welcome = $("welcome");
 
+const KEYS = {
+  chats: "sam_chats_v2",
+  active: "sam_active_chat_v2",
+  memory: "sam_personal_memory_v2",
+  settings: "sam_settings_v2"
+};
+
+let chats = [];
+let activeChatId = null;
 let attachment = null;
 let busy = false;
+let recognition = null;
 
-const getSettings = () => ({
-  provider: localStorage.getItem("sam_provider") || "gemini",
-  accessCode: localStorage.getItem("sam_access") || "",
-  memory: localStorage.getItem("sam_memory") !== "off"
-});
+const makeId = () =>
+  Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 
-function addMessage(role, content) {
-  welcome.hidden = true;
+const settings = {
+  provider: "gemini",
+  accessCode: "",
+  saveHistory: true,
+  voiceResponse: false
+};
 
-  const item = document.createElement("article");
-  item.className = `message ${role}`;
+function loadSettings() {
+  try {
+    Object.assign(
+      settings,
+      JSON.parse(localStorage.getItem(KEYS.settings) || "{}")
+    );
+  } catch {}
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(KEYS.settings, JSON.stringify(settings));
+    localStorage.setItem("sam_provider", settings.provider);
+    localStorage.setItem("sam_access", settings.accessCode);
+    localStorage.setItem("sam_memory", settings.saveHistory ? "on" : "off");
+  } catch {
+    alert("Settings could not be saved.");
+  }
+}
+
+function getMemory() {
+  return localStorage.getItem(KEYS.memory) || "";
+}
+
+function saveMemory(value) {
+  try {
+    localStorage.setItem(KEYS.memory, value.trim());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function saveChats() {
+  if (!settings.saveHistory) return;
+
+  try {
+    localStorage.setItem(KEYS.chats, JSON.stringify(chats));
+    localStorage.setItem(KEYS.active, activeChatId || "");
+  } catch {
+    alert("Storage is full. Please delete old conversations.");
+  }
+}
+
+function newChat() {
+  const item = {
+    id: makeId(),
+    title: "New Chat",
+    updatedAt: Date.now(),
+    messages: []
+  };
+
+  chats.unshift(item);
+  activeChatId = item.id;
+  saveChats();
+  renderChat();
+  closeDialog("historyDialog");
+}
+
+function migrateHistory() {
+  try {
+    const old = JSON.parse(localStorage.getItem("sam_history") || "[]");
+
+    if (!Array.isArray(old) || !old.length) return;
+
+    const messages = old
+      .filter(m =>
+        m &&
+        ["user", "assistant"].includes(m.role) &&
+        typeof m.content === "string"
+      )
+      .slice(-100);
+
+    if (messages.length) {
+      chats.push({
+        id: makeId(),
+        title: "Previous Conversation",
+        updatedAt: Date.now(),
+        messages
+      });
+    }
+
+    localStorage.removeItem("sam_history");
+  } catch (error) {
+    console.warn("History migration failed", error);
+  }
+}
+
+function loadChats() {
+  if (!settings.saveHistory) {
+    chats = [];
+    newChat();
+    return;
+  }
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEYS.chats) || "null");
+
+    if (Array.isArray(saved)) {
+      chats = saved.filter(c =>
+        c &&
+        typeof c.id === "string" &&
+        Array.isArray(c.messages)
+      );
+    }
+
+    if (!chats.length) migrateHistory();
+
+    const oldActive = localStorage.getItem(KEYS.active);
+    activeChatId = chats.some(c => c.id === oldActive)
+      ? oldActive
+      : chats[0]?.id || null;
+
+    if (!activeChatId) {
+      newChat();
+      return;
+    }
+
+    renderChat();
+    saveChats();
+  } catch (error) {
+    console.warn("History loading failed", error);
+    chats = [];
+    newChat();
+  }
+}
+
+function activeChat() {
+  return chats.find(c => c.id === activeChatId);
+}
+
+function closeDialog(id) {
+  const el = $(id);
+  if (el?.open) el.close();
+}
+
+function renderChat() {
+  if (!chat) return;
+
+  chat.replaceChildren();
+
+  const current = activeChat();
+  const messages = current?.messages || [];
+
+  if (welcome) welcome.hidden = messages.length > 0;
+
+  messages.forEach(m => addMessage(m.role, m.content, false));
+}
+
+function addMessage(role, content, scroll = true) {
+  if (!chat) return null;
+
+  if (welcome) welcome.hidden = true;
+
+  const article = document.createElement("article");
+  article.className = `message ${role}`;
 
   const label = document.createElement("strong");
   label.textContent = role === "user" ? "You" : "Samantha";
@@ -28,206 +193,510 @@ function addMessage(role, content) {
   body.className = "message-content";
   body.textContent = content;
 
-  item.append(label, body);
-  chat.appendChild(item);
-  item.scrollIntoView({ behavior: "smooth", block: "end" });
+  article.append(label, body);
+  chat.appendChild(article);
 
-  return item;
-}
-
-function remember(role, content) {
-  const settings = getSettings();
-  if (!settings.memory) return;
-
-  try {
-    const history = JSON.parse(
-      localStorage.getItem("sam_history") || "[]"
-    );
-
-    history.push({ role, content, time: Date.now() });
-    localStorage.setItem(
-      "sam_history",
-      JSON.stringify(history.slice(-40))
-    );
-  } catch (error) {
-    console.warn("Local memory unavailable", error);
+  if (scroll) {
+    article.scrollIntoView({ behavior: "smooth", block: "end" });
   }
+
+  return article;
 }
 
-function loadHistory() {
-  try {
-    const history = JSON.parse(
-      localStorage.getItem("sam_history") || "[]"
-    );
+function saveMessage(role, content) {
+  const current = activeChat();
+  if (!current) return;
 
-    history.forEach((message) => {
-      addMessage(
-        message.role === "user" ? "user" : "assistant",
-        message.content
-      );
+  current.messages.push({
+    role,
+    content,
+    time: Date.now()
+  });
+
+  current.updatedAt = Date.now();
+
+  if (role === "user" && current.title === "New Chat") {
+    current.title = content.slice(0, 45) || "New Chat";
+  }
+
+  chats.sort((a, b) => b.updatedAt - a.updatedAt);
+  saveChats();
+}
+
+function openChat(id) {
+  if (!chats.some(c => c.id === id)) return;
+
+  activeChatId = id;
+  saveChats();
+  renderChat();
+  closeDialog("historyDialog");
+}
+
+function deleteChat(id) {
+  if (!confirm("Delete this conversation?")) return;
+
+  chats = chats.filter(c => c.id !== id);
+
+  if (activeChatId === id) {
+    activeChatId = chats[0]?.id || null;
+  }
+
+  if (!activeChatId) {
+    newChat();
+  } else {
+    saveChats();
+    renderChat();
+  }
+
+  renderHistory();
+}
+
+function renameChat(id) {
+  const current = chats.find(c => c.id === id);
+  if (!current) return;
+
+  const title = prompt("Enter conversation title:", current.title);
+  if (!title?.trim()) return;
+
+  current.title = title.trim().slice(0, 70);
+  saveChats();
+  renderHistory();
+}
+
+function renderHistory() {
+  const list = $("historyList");
+  if (!list) return;
+
+  list.replaceChildren();
+
+  if (!chats.length) {
+    list.textContent = "No conversations yet.";
+    return;
+  }
+
+  chats.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "history-item";
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = item.title || "New Chat";
+    open.addEventListener("click", () => openChat(item.id));
+
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.textContent = "Rename";
+    rename.addEventListener("click", () => renameChat(item.id));
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", () => deleteChat(item.id));
+
+    row.append(open, rename, remove);
+    list.appendChild(row);
+  });
+}
+
+// PERSONAL MEMORY
+function loadMemoryEditor() {
+  const field = $("personalMemory") || $("memoryText");
+  if (field) field.value = getMemory();
+}
+
+function saveMemoryEditor() {
+  const field = $("personalMemory") || $("memoryText");
+  if (!field) return;
+
+  if (!saveMemory(field.value)) {
+    alert("Memory could not be saved.");
+    return;
+  }
+
+  alert("Personal Memory saved.");
+}
+
+function clearMemory() {
+  if (!confirm("Clear all Personal Memory?")) return;
+
+  localStorage.removeItem(KEYS.memory);
+  loadMemoryEditor();
+  alert("Personal Memory cleared.");
+}
+
+// Explicit memory command: /remember something
+function rememberCommand(message) {
+  const value = message.replace(/^\/remember\s*/i, "").trim();
+  if (!value) return false;
+
+  const existing = getMemory();
+  const updated = [existing, value].filter(Boolean).join("\n");
+
+  if (!saveMemory(updated)) {
+    addMessage("assistant", "I could not save that memory.");
+    return true;
+  }
+
+  addMessage("assistant", "I've saved this in your Personal Memory.");
+  return true;
+}
+
+// FILE EXTRACTION
+function showAttachment(name) {
+  const preview = $("attachmentPreview");
+  if (preview) preview.textContent = "Attached: " + name;
+}
+
+function clearAttachment() {
+  attachment = null;
+
+  const preview = $("attachmentPreview");
+  if (preview) preview.textContent = "";
+
+  const fileInput = $("fileInput");
+  if (fileInput) fileInput.value = "";
+}
+
+async function readPDF(file) {
+  const pdfjs = await import(
+    "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs"
+  );
+
+  pdfjs.GlobalWorkerOptions.workerSrc =
+    "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
+
+  let result = "";
+
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    const page = await pdf.getPage(pageNumber);
+    const content = await page.getTextContent();
+
+    const pageText = content.items
+      .map(item => item.str || "")
+      .join(" ");
+
+    result += `\n\n--- Page ${pageNumber} ---\n${pageText}`;
+
+    if (result.length > 100000) {
+      throw new Error("PDF text is too large. Please use a smaller PDF.");
+    }
+  }
+
+  return result;
+}
+
+async function readDOCX(file) {
+  const mammoth = await import(
+    "https://cdn.jsdelivr.net/npm/mammoth@1.9.0/+esm"
+  );
+
+  const buffer = await file.arrayBuffer();
+  const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+
+  return result.value;
+}
+
+async function readAttachment(file) {
+  const name = file.name.toLowerCase();
+
+  if (file.type.startsWith("image/")) {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      throw new Error("Supported images: JPG, PNG and WEBP.");
+    }
+
+    if (file.size > 4 * 1024 * 1024) {
+      throw new Error("Image must be smaller than 4 MB.");
+    }
+
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Image reading failed."));
+      reader.readAsDataURL(file);
     });
-  } catch {
-    localStorage.removeItem("sam_history");
+
+    attachment = {
+      kind: "image",
+      name: file.name,
+      mimeType: file.type,
+      data: String(dataUrl).split(",")[1]
+    };
+
+    showAttachment(file.name);
+    return;
   }
+
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error("Document must be smaller than 10 MB.");
+  }
+
+  let extracted = "";
+
+  if (name.endsWith(".pdf") || file.type === "application/pdf") {
+    extracted = await readPDF(file);
+  } else if (name.endsWith(".docx")) {
+    extracted = await readDOCX(file);
+  } else if (
+    /\.(txt|md|csv|json|html|log|xml)$/i.test(name) ||
+    file.type.startsWith("text/")
+  ) {
+    extracted = await file.text();
+  } else {
+    throw new Error(
+      "Supported formats: PDF, DOCX, TXT, MD, CSV, JSON, HTML, XML and LOG."
+    );
+  }
+
+  if (!extracted.trim()) {
+    throw new Error("No readable text found in this document.");
+  }
+
+  attachment = {
+    kind: "text",
+    name: file.name,
+    content: extracted.slice(0, 100000)
+  };
+
+  showAttachment(file.name);
 }
-;
+
+// SEND MESSAGE
 async function sendMessage() {
-  const message = input.value.trim();
+  if (busy) return;
 
-  if ((!message && !attachment) || busy) return;
+  const typed = input?.value.trim() || "";
 
-  const settings = getSettings();
+  if (!typed && !attachment) return;
+
+  const current = activeChat();
+  if (!current) return;
+
+  if (typed.toLowerCase().startsWith("/remember")) {
+    const command = typed;
+    input.value = "";
+    addMessage("user", command);
+    saveMessage("user", command);
+    rememberCommand(command);
+    return;
+  }
 
   const file = attachment;
+  let message = typed || "Please analyze the attached file.";
 
-  let history = [];
-
-  try {
-    history = JSON.parse(
-      localStorage.getItem("sam_history") || "[]"
-    )
-      .filter(m =>
-        m &&
-        ["user", "assistant"].includes(m.role) &&
-        typeof m.content === "string"
-      )
-      .slice(-23)
-      .map(m => ({
-        role: m.role,
-        content: m.content
-      }));
-  } catch {
-    history = [];
+  if (file?.kind === "text") {
+    message +=
+      "\n\nDocument: " + file.name +
+      "\n\nExtracted document content:\n" + file.content;
   }
 
-  const currentMessage =
-    message || "Please analyze this attachment.";
+  const previous = current.messages
+    .filter(m => ["user", "assistant"].includes(m.role))
+    .slice(-23)
+    .map(m => ({ role: m.role, content: m.content }));
 
   input.value = "";
-  attachment = null;
-  $("attachmentPreview").textContent = "";
-  $("status").textContent = "Thinking...";
-
-  addMessage("user", currentMessage);
-  remember("user", currentMessage);
+  clearAttachment();
 
   busy = true;
-  sendBtn.disabled = true;
+  if (sendBtn) sendBtn.disabled = true;
 
-  const reply = addMessage("assistant", "Thinking...");
+  const status = $("status");
+  if (status) status.textContent = "Samantha is thinking...";
+
+  addMessage("user", message);
+  saveMessage("user", message);
+
+  const replyElement = addMessage("assistant", "Thinking...");
 
   try {
+    const body = {
+      messages: [
+        ...previous,
+        { role: "user", content: message }
+      ],
+      provider: settings.provider,
+      memory: getMemory()
+    };
+
+    if (file?.kind === "image") {
+      body.attachment = {
+        kind: "image",
+        mimeType: file.mimeType,
+        data: file.data
+      };
+    }
+
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Samantha-Access": settings.accessCode
       },
-      body: JSON.stringify({
-        messages: [
-          ...history,
-          {
-            role: "user",
-            content: currentMessage
-          }
-        ],
-        provider: settings.provider
-      })
+      body: JSON.stringify(body)
     });
 
-    const data = await response.json();
+    let data;
 
-    if (!response.ok) {
-      throw new Error(data.error || "Request failed");
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error("Server returned an invalid response.");
     }
 
-    const answer =
-      data.reply || "I could not generate a response.";
+    if (!response.ok) {
+      throw new Error(data.error || `Server error ${response.status}`);
+    }
 
-    reply.querySelector(".message-content").textContent = answer;
+    const answer = data.reply || "I could not generate a response.";
 
-    remember("assistant", answer);
+    if (replyElement) {
+      replyElement.querySelector(".message-content").textContent = answer;
+    }
+
+    saveMessage("assistant", answer);
+
+    if (settings.voiceResponse && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+
+      const speech = new SpeechSynthesisUtterance(answer);
+      speech.lang = "hi-IN";
+      window.speechSynthesis.speak(speech);
+    }
 
   } catch (error) {
-    reply.querySelector(".message-content").textContent =
+    replyElement?.remove();
+
+    addMessage(
+      "assistant",
       "Connection error: " + error.message +
-      "\nPlease check your deployment and AI configuration.";
+      "\nPlease check your deployment, access code and AI configuration."
+    );
+
+    if (status) status.textContent = "Connection error";
 
   } finally {
     busy = false;
-    sendBtn.disabled = false;
-    $("status").textContent = "Hybrid AI Assistant";
+    if (sendBtn) sendBtn.disabled = false;
+
+    if (status) status.textContent = "Hybrid AI Assistant";
   }
 }
-sendBtn.addEventListener("click", sendMessage);
 
-input.addEventListener("keydown", (event) => {
+// SETTINGS
+function openSettings() {
+  if ($("provider")) $("provider").value = settings.provider;
+  if ($("accessCode")) $("accessCode").value = settings.accessCode;
+  if ($("memoryToggle")) {
+    $("memoryToggle").value = settings.saveHistory ? "on" : "off";
+  }
+
+  const voice = $("voiceResponseToggle");
+  if (voice) voice.checked = settings.voiceResponse;
+
+  loadMemoryEditor();
+  $("settingsDialog")?.showModal();
+}
+
+function saveSettingsForm() {
+  if ($("provider")) settings.provider = $("provider").value;
+  if ($("accessCode")) settings.accessCode = $("accessCode").value;
+
+  if ($("memoryToggle")) {
+    settings.saveHistory = $("memoryToggle").value !== "off";
+  }
+
+  const voice = $("voiceResponseToggle");
+  if (voice) settings.voiceResponse = voice.checked;
+
+  saveSettings();
+
+  if (!settings.saveHistory) {
+    localStorage.removeItem(KEYS.chats);
+    localStorage.removeItem(KEYS.active);
+    chats = [];
+    activeChatId = null;
+    newChat();
+  }
+
+  closeDialog("settingsDialog");
+  alert("Settings saved.");
+}
+
+// EVENT LISTENERS
+sendBtn?.addEventListener("click", sendMessage);
+
+input?.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     sendMessage();
   }
 });
 
-$("fileBtn").addEventListener("click", () => $("fileInput").click());
+$("fileBtn")?.addEventListener("click", () => $("fileInput")?.click());
 
-$("fileInput").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
+$("fileInput")?.addEventListener("change", async event => {
+  const file = event.target.files?.[0];
   if (!file) return;
 
-  if (file.size > 250 * 1024) {
-    alert("File must be smaller than 250 KB.");
-    event.target.value = "";
-    return;
+  try {
+    const preview = $("attachmentPreview");
+    if (preview) preview.textContent = "Reading " + file.name + "...";
+
+    await readAttachment(file);
+  } catch (error) {
+    clearAttachment();
+    alert(error.message);
   }
-
-  const reader = new FileReader();
-
-  reader.onload = () => {
-    attachment = {
-      name: file.name,
-      type: file.type || "text/plain",
-      data: reader.result
-    };
-
-    $("attachmentPreview").textContent = "Attached: " + file.name;
-  };
-
-  reader.readAsDataURL(file);
 });
 
-$("settingsBtn").addEventListener("click", () => {
-  const settings = getSettings();
+$("settingsBtn")?.addEventListener("click", openSettings);
+$("closeSettings")?.addEventListener("click", () => closeDialog("settingsDialog"));
+$("saveSettings")?.addEventListener("click", saveSettingsForm);
 
-  $("provider").value = settings.provider;
-  $("accessCode").value = settings.accessCode;
-  $("memoryToggle").value = settings.memory ? "on" : "off";
-
-  $("settingsDialog").showModal();
+$("historyBtn")?.addEventListener("click", () => {
+  renderHistory();
+  $("historyDialog")?.showModal();
 });
 
-$("closeSettings").addEventListener("click", () => {
-  $("settingsDialog").close();
+$("closeHistory")?.addEventListener("click", () => closeDialog("historyDialog"));
+
+$("newChatBtn")?.addEventListener("click", newChat);
+
+$("saveMemory")?.addEventListener("click", saveMemoryEditor);
+$("savePersonalMemory")?.addEventListener("click", saveMemoryEditor);
+$("clearMemory")?.addEventListener("click", clearMemory);
+$("clearPersonalMemory")?.addEventListener("click", clearMemory);
+
+$("clearChat")?.addEventListener("click", () => {
+  const current = activeChat();
+  if (!current || !confirm("Clear this conversation?")) return;
+
+  current.messages = [];
+  current.title = "New Chat";
+  current.updatedAt = Date.now();
+
+  saveChats();
+  renderChat();
+  closeDialog("settingsDialog");
 });
 
-$("saveSettings").addEventListener("click", () => {
-  localStorage.setItem("sam_provider", $("provider").value);
-  localStorage.setItem("sam_access", $("accessCode").value);
-  localStorage.setItem("sam_memory", $("memoryToggle").value);
+$("deleteAllChats")?.addEventListener("click", () => {
+  if (!confirm("Delete all saved conversations?")) return;
 
-  $("settingsDialog").close();
-  alert("Settings saved.");
+  chats = [];
+  activeChatId = null;
+
+  localStorage.removeItem(KEYS.chats);
+  localStorage.removeItem(KEYS.active);
+
+  newChat();
+  renderHistory();
 });
 
-$("clearChat").addEventListener("click", () => {
-  if (!confirm("Clear all saved conversation history?")) return;
-
-  localStorage.removeItem("sam_history");
-  chat.replaceChildren();
-  welcome.hidden = false;
-  $("settingsDialog").close();
-});
-
-$("voiceBtn").addEventListener("click", () => {
+$("voiceBtn")?.addEventListener("click", () => {
   const SpeechRecognition =
     window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -236,22 +705,40 @@ $("voiceBtn").addEventListener("click", () => {
     return;
   }
 
-  const recognition = new SpeechRecognition();
+  if (recognition) {
+    recognition.stop();
+    recognition = null;
+    return;
+  }
+
+  recognition = new SpeechRecognition();
   recognition.lang = "hi-IN";
   recognition.interimResults = false;
+  recognition.continuous = false;
 
-  recognition.onresult = (event) => {
+  recognition.onstart = () => {
+    if ($("status")) $("status").textContent = "Listening...";
+  };
+
+  recognition.onresult = event => {
     input.value += event.results[0][0].transcript;
   };
 
   recognition.onerror = () => {
-    $("status").textContent = "Voice recognition unavailable";
+    if ($("status")) $("status").textContent = "Voice input unavailable";
+  };
+
+  recognition.onend = () => {
+    recognition = null;
+    if ($("status")) $("status").textContent = "Hybrid AI Assistant";
   };
 
   recognition.start();
 });
 
-loadHistory();
+loadSettings();
+loadChats();
+loadMemoryEditor();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
