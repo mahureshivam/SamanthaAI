@@ -29,6 +29,7 @@ const settings = {
   voiceResponse: false
 };
 
+// SETTINGS
 function loadSettings() {
   try {
     Object.assign(
@@ -49,6 +50,7 @@ function saveSettings() {
   }
 }
 
+// PERSONAL MEMORY
 function getMemory() {
   return localStorage.getItem(KEYS.memory) || "";
 }
@@ -62,6 +64,48 @@ function saveMemory(value) {
   }
 }
 
+function loadMemoryEditor() {
+  const field = $("personalMemory") || $("memoryText");
+  if (field) field.value = getMemory();
+}
+
+function saveMemoryEditor() {
+  const field = $("personalMemory") || $("memoryText");
+  if (!field) return;
+
+  if (!saveMemory(field.value)) {
+    alert("Memory could not be saved.");
+    return;
+  }
+
+  alert("Personal Memory saved.");
+}
+
+function clearMemory() {
+  if (!confirm("Clear all Personal Memory?")) return;
+
+  localStorage.removeItem(KEYS.memory);
+  loadMemoryEditor();
+  alert("Personal Memory cleared.");
+}
+
+function rememberCommand(message) {
+  const value = message.replace(/^\/remember\s*/i, "").trim();
+  if (!value) return false;
+
+  const existing = getMemory();
+  const updated = [existing, value].filter(Boolean).join("\n");
+
+  if (!saveMemory(updated)) {
+    addMessage("assistant", "I could not save that memory.");
+    return true;
+  }
+
+  addMessage("assistant", "I've saved this in your Personal Memory.");
+  return true;
+}
+
+// CHAT HISTORY
 function saveChats() {
   if (!settings.saveHistory) return;
 
@@ -71,6 +115,11 @@ function saveChats() {
   } catch {
     alert("Storage is full. Please delete old conversations.");
   }
+}
+
+function closeDialog(id) {
+  const el = $(id);
+  if (el?.open) el.close();
 }
 
 function newChat() {
@@ -83,9 +132,14 @@ function newChat() {
 
   chats.unshift(item);
   activeChatId = item.id;
+
   saveChats();
   renderChat();
+  renderHistory();
   closeDialog("historyDialog");
+
+  if (input) input.value = "";
+  clearAttachment();
 }
 
 function migrateHistory() {
@@ -138,6 +192,7 @@ function loadChats() {
     if (!chats.length) migrateHistory();
 
     const oldActive = localStorage.getItem(KEYS.active);
+
     activeChatId = chats.some(c => c.id === oldActive)
       ? oldActive
       : chats[0]?.id || null;
@@ -158,11 +213,6 @@ function loadChats() {
 
 function activeChat() {
   return chats.find(c => c.id === activeChatId);
-}
-
-function closeDialog(id) {
-  const el = $(id);
-  if (el?.open) el.close();
 }
 
 function renderChat() {
@@ -263,18 +313,32 @@ function renameChat(id) {
   renderHistory();
 }
 
+// HISTORY SEARCH
 function renderHistory() {
   const list = $("historyList");
   if (!list) return;
 
   list.replaceChildren();
 
-  if (!chats.length) {
-    list.textContent = "No conversations yet.";
+  const search = ($("historySearch")?.value || "")
+    .trim()
+    .toLowerCase();
+
+  const filtered = chats.filter(item =>
+    (item.title || "New Chat").toLowerCase().includes(search) ||
+    item.messages.some(m =>
+      (m.content || "").toLowerCase().includes(search)
+    )
+  );
+
+  if (!filtered.length) {
+    list.textContent = search
+      ? "No matching conversations found."
+      : "No conversations yet.";
     return;
   }
 
-  chats.forEach(item => {
+  filtered.forEach(item => {
     const row = document.createElement("div");
     row.className = "history-item";
 
@@ -298,47 +362,16 @@ function renderHistory() {
   });
 }
 
-// PERSONAL MEMORY
-function loadMemoryEditor() {
+// OPEN PERSONAL MEMORY FROM MENU
+function openPersonalMemory() {
+  closeDialog("historyDialog");
+  openSettings();
+
   const field = $("personalMemory") || $("memoryText");
-  if (field) field.value = getMemory();
-}
 
-function saveMemoryEditor() {
-  const field = $("personalMemory") || $("memoryText");
-  if (!field) return;
-
-  if (!saveMemory(field.value)) {
-    alert("Memory could not be saved.");
-    return;
+  if (field) {
+    setTimeout(() => field.focus(), 100);
   }
-
-  alert("Personal Memory saved.");
-}
-
-function clearMemory() {
-  if (!confirm("Clear all Personal Memory?")) return;
-
-  localStorage.removeItem(KEYS.memory);
-  loadMemoryEditor();
-  alert("Personal Memory cleared.");
-}
-
-// Explicit memory command: /remember something
-function rememberCommand(message) {
-  const value = message.replace(/^\/remember\s*/i, "").trim();
-  if (!value) return false;
-
-  const existing = getMemory();
-  const updated = [existing, value].filter(Boolean).join("\n");
-
-  if (!saveMemory(updated)) {
-    addMessage("assistant", "I could not save that memory.");
-    return true;
-  }
-
-  addMessage("assistant", "I've saved this in your Personal Memory.");
-  return true;
 }
 
 // FILE EXTRACTION
@@ -589,6 +622,7 @@ async function sendMessage() {
 function openSettings() {
   if ($("provider")) $("provider").value = settings.provider;
   if ($("accessCode")) $("accessCode").value = settings.accessCode;
+
   if ($("memoryToggle")) {
     $("memoryToggle").value = settings.saveHistory ? "on" : "off";
   }
@@ -625,6 +659,57 @@ function saveSettingsForm() {
   alert("Settings saved.");
 }
 
+// CAPABILITY CARDS
+document.querySelectorAll(".capability-card").forEach(card => {
+  card.addEventListener("click", () => {
+    const prompt = card.dataset.prompt || "";
+
+    if (card.textContent.toLowerCase().includes("voice assistant")) {
+      $("voiceBtn")?.click();
+      return;
+    }
+
+    if (!input) return;
+
+    input.value = prompt;
+    input.focus();
+  });
+});
+
+// SWIPE UP TO START NEW CHAT
+const composer = document.querySelector(".composer");
+
+let swipeStartY = 0;
+let swipeStartX = 0;
+
+composer?.addEventListener("touchstart", event => {
+  const touch = event.touches[0];
+  const rect = composer.getBoundingClientRect();
+
+  // Gesture starts only near the top edge of the composer.
+  if (touch.clientY - rect.top > 35) {
+    swipeStartY = 0;
+    return;
+  }
+
+  swipeStartY = touch.clientY;
+  swipeStartX = touch.clientX;
+}, { passive: true });
+
+composer?.addEventListener("touchend", event => {
+  if (!swipeStartY) return;
+
+  const touch = event.changedTouches[0];
+  const deltaY = swipeStartY - touch.clientY;
+  const deltaX = Math.abs(swipeStartX - touch.clientX);
+
+  swipeStartY = 0;
+
+  if (deltaY > 85 && deltaX < 65) {
+    if (!busy) newChat();
+  }
+}, { passive: true });
+
 // EVENT LISTENERS
 sendBtn?.addEventListener("click", sendMessage);
 
@@ -652,8 +737,15 @@ $("fileInput")?.addEventListener("change", async event => {
   }
 });
 
-$("settingsBtn")?.addEventListener("click", openSettings);
-$("closeSettings")?.addEventListener("click", () => closeDialog("settingsDialog"));
+$("settingsBtn")?.addEventListener("click", () => {
+  closeDialog("historyDialog");
+  openSettings();
+});
+
+$("closeSettings")?.addEventListener("click", () => {
+  closeDialog("settingsDialog");
+});
+
 $("saveSettings")?.addEventListener("click", saveSettingsForm);
 
 $("historyBtn")?.addEventListener("click", () => {
@@ -661,9 +753,16 @@ $("historyBtn")?.addEventListener("click", () => {
   $("historyDialog")?.showModal();
 });
 
-$("closeHistory")?.addEventListener("click", () => closeDialog("historyDialog"));
+$("closeHistory")?.addEventListener("click", () => {
+  closeDialog("historyDialog");
+});
 
 $("newChatBtn")?.addEventListener("click", newChat);
+$("historyNewChat")?.addEventListener("click", newChat);
+
+$("historySearch")?.addEventListener("input", renderHistory);
+
+$("drawerMemoryBtn")?.addEventListener("click", openPersonalMemory);
 
 $("saveMemory")?.addEventListener("click", saveMemoryEditor);
 $("savePersonalMemory")?.addEventListener("click", saveMemoryEditor);
@@ -696,6 +795,7 @@ $("deleteAllChats")?.addEventListener("click", () => {
   renderHistory();
 });
 
+// VOICE INPUT
 $("voiceBtn")?.addEventListener("click", () => {
   const SpeechRecognition =
     window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -736,6 +836,7 @@ $("voiceBtn")?.addEventListener("click", () => {
   recognition.start();
 });
 
+// START APP
 loadSettings();
 loadChats();
 loadMemoryEditor();
