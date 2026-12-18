@@ -70,26 +70,46 @@ function loadHistory() {
     localStorage.removeItem("sam_history");
   }
 }
-
+;
 async function sendMessage() {
   const message = input.value.trim();
 
   if ((!message && !attachment) || busy) return;
 
   const settings = getSettings();
+
   const file = attachment;
 
-const history = JSON.parse(
-  localStorage.getItem("sam_history") || "[]"
-).slice(-20);
+  let history = [];
+
+  try {
+    history = JSON.parse(
+      localStorage.getItem("sam_history") || "[]"
+    )
+      .filter(m =>
+        m &&
+        ["user", "assistant"].includes(m.role) &&
+        typeof m.content === "string"
+      )
+      .slice(-23)
+      .map(m => ({
+        role: m.role,
+        content: m.content
+      }));
+  } catch {
+    history = [];
+  }
+
+  const currentMessage =
+    message || "Please analyze this attachment.";
 
   input.value = "";
   attachment = null;
   $("attachmentPreview").textContent = "";
   $("status").textContent = "Thinking...";
 
-  addMessage("user", message || "Please analyze this attachment.");
-  remember("user", message || "Please analyze this attachment.");
+  addMessage("user", currentMessage);
+  remember("user", currentMessage);
 
   busy = true;
   sendBtn.disabled = true;
@@ -99,13 +119,19 @@ const history = JSON.parse(
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Samantha-Access": settings.accessCode
+      },
       body: JSON.stringify({
-        message,
-        history,
-        provider: settings.provider,
-        accessCode: settings.accessCode,
-        attachment: file
+        messages: [
+          ...history,
+          {
+            role: "user",
+            content: currentMessage
+          }
+        ],
+        provider: settings.provider
       })
     });
 
@@ -115,13 +141,18 @@ const history = JSON.parse(
       throw new Error(data.error || "Request failed");
     }
 
-    const answer = data.reply || "I could not generate a response.";
+    const answer =
+      data.reply || "I could not generate a response.";
+
     reply.querySelector(".message-content").textContent = answer;
+
     remember("assistant", answer);
+
   } catch (error) {
     reply.querySelector(".message-content").textContent =
       "Connection error: " + error.message +
       "\nPlease check your deployment and AI configuration.";
+
   } finally {
     busy = false;
     sendBtn.disabled = false;
@@ -129,12 +160,7 @@ const history = JSON.parse(
   }
 }
 
-sendBtn.addEventListener("click", sendMessage);
 
-input.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    sendMessage();
   }
 });
 
