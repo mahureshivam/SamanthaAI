@@ -1,3 +1,9 @@
+"use strict";
+
+/* =========================================
+   SAMANTHA AI ULTIMATE
+   Frontend Application
+========================================= */
 
 const $ = id => document.getElementById(id);
 
@@ -19,546 +25,552 @@ let attachment = null;
 let busy = false;
 let recognition = null;
 
-const makeId = () =>
-  Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+/* =========================================
+   STORAGE
+========================================= */
 
-const settings = {
-  provider: "gemini",
-  accessCode: "",
-  saveHistory: true,
-  voiceResponse: false
-};
-
-// SETTINGS
-function loadSettings() {
+function loadJSON(key, fallback) {
   try {
-    Object.assign(
-      settings,
-      JSON.parse(localStorage.getItem(KEYS.settings) || "{}")
-    );
-  } catch {}
-}
-
-function saveSettings() {
-  try {
-    localStorage.setItem(KEYS.settings, JSON.stringify(settings));
-    localStorage.setItem("sam_provider", settings.provider);
-    localStorage.setItem("sam_access", settings.accessCode);
-    localStorage.setItem("sam_memory", settings.saveHistory ? "on" : "off");
+    const value = localStorage.getItem(key);
+    return value ? JSON.parse(value) : fallback;
   } catch {
-    alert("Settings could not be saved.");
+    return fallback;
   }
 }
 
-// PERSONAL MEMORY
-function getMemory() {
-  return localStorage.getItem(KEYS.memory) || "";
+function saveJSON(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
 }
 
-function saveMemory(value) {
-  try {
-    localStorage.setItem(KEYS.memory, value.trim());
-    return true;
-  } catch {
-    return false;
-  }
-}
+let settings = loadJSON(KEYS.settings, {
+  provider: localStorage.getItem("sam_provider") || "hybrid",
+  accessCode: localStorage.getItem("sam_access") || "",
+  memory: localStorage.getItem("sam_memory") !== "false"
+});
 
-function loadMemoryEditor() {
-  const field = $("personalMemory") || $("memoryText");
-  if (field) field.value = getMemory();
-}
+function saveSettingsData() {
+  saveJSON(KEYS.settings, settings);
 
-function saveMemoryEditor() {
-  const field = $("personalMemory") || $("memoryText");
-  if (!field) return;
-
-  if (!saveMemory(field.value)) {
-    alert("Memory could not be saved.");
-    return;
-  }
-
-  alert("Personal Memory saved.");
-}
-
-function clearMemory() {
-  if (!confirm("Clear all Personal Memory?")) return;
-
-  localStorage.removeItem(KEYS.memory);
-  loadMemoryEditor();
-  alert("Personal Memory cleared.");
-}
-
-function rememberCommand(message) {
-  const value = message.replace(/^\/remember\s*/i, "").trim();
-  if (!value) return false;
-
-  const existing = getMemory();
-  const updated = [existing, value].filter(Boolean).join("\n");
-
-  if (!saveMemory(updated)) {
-    addMessage("assistant", "I could not save that memory.");
-    return true;
-  }
-
-  addMessage("assistant", "I've saved this in your Personal Memory.");
-  return true;
-}
-
-// CHAT HISTORY
-function saveChats() {
-  if (!settings.saveHistory) return;
-
-  try {
-    localStorage.setItem(KEYS.chats, JSON.stringify(chats));
-    localStorage.setItem(KEYS.active, activeChatId || "");
-  } catch {
-    alert("Storage is full. Please delete old conversations.");
-  }
-}
-
-function closeDialog(id) {
-  const el = $(id);
-  if (el?.open) el.close();
-}
-
-function newChat() {
-  const item = {
-    id: makeId(),
-    title: "New Chat",
-    updatedAt: Date.now(),
-    messages: []
-  };
-
-  chats.unshift(item);
-  activeChatId = item.id;
-
-  saveChats();
-  renderChat();
-  renderHistory();
-  closeDialog("historyDialog");
-
-  if (input) input.value = "";
-  clearAttachment();
-}
-
-function migrateHistory() {
-  try {
-    const old = JSON.parse(localStorage.getItem("sam_history") || "[]");
-
-    if (!Array.isArray(old) || !old.length) return;
-
-    const messages = old
-      .filter(m =>
-        m &&
-        ["user", "assistant"].includes(m.role) &&
-        typeof m.content === "string"
-      )
-      .slice(-100);
-
-    if (messages.length) {
-      chats.push({
-        id: makeId(),
-        title: "Previous Conversation",
-        updatedAt: Date.now(),
-        messages
-      });
-    }
-
-    localStorage.removeItem("sam_history");
-  } catch (error) {
-    console.warn("History migration failed", error);
-  }
+  localStorage.setItem("sam_provider", settings.provider);
+  localStorage.setItem("sam_access", settings.accessCode);
+  localStorage.setItem("sam_memory", String(settings.memory));
 }
 
 function loadChats() {
-  if (!settings.saveHistory) {
-    chats = [];
-    newChat();
-    return;
-  }
+  chats = loadJSON(KEYS.chats, []);
 
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEYS.chats) || "null");
+  // Migrate older history if available.
+  if (!chats.length) {
+    const oldHistory = loadJSON("sam_history", []);
 
-    if (Array.isArray(saved)) {
-      chats = saved.filter(c =>
-        c &&
-        typeof c.id === "string" &&
-        Array.isArray(c.messages)
-      );
+    if (oldHistory.length) {
+      chats = [{
+        id: createId(),
+        title: "Previous Conversation",
+        messages: oldHistory,
+        updatedAt: Date.now()
+      }];
+
+      saveChats();
     }
-
-    if (!chats.length) migrateHistory();
-
-    const oldActive = localStorage.getItem(KEYS.active);
-
-    activeChatId = chats.some(c => c.id === oldActive)
-      ? oldActive
-      : chats[0]?.id || null;
-
-    if (!activeChatId) {
-      newChat();
-      return;
-    }
-
-    renderChat();
-    saveChats();
-  } catch (error) {
-    console.warn("History loading failed", error);
-    chats = [];
-    newChat();
-  }
-}
-
-function activeChat() {
-  return chats.find(c => c.id === activeChatId);
-}
-
-function renderChat() {
-  if (!chat) return;
-
-  chat.replaceChildren();
-
-  const current = activeChat();
-  const messages = current?.messages || [];
-
-  if (welcome) welcome.hidden = messages.length > 0;
-
-  messages.forEach(m => addMessage(m.role, m.content, false));
-}
-
-function addMessage(role, content, scroll = true) {
-  if (!chat) return null;
-
-  if (welcome) welcome.hidden = true;
-
-  const article = document.createElement("article");
-  article.className = `message ${role}`;
-
-  const label = document.createElement("strong");
-  label.textContent = role === "user" ? "You" : "Samantha";
-
-  const body = document.createElement("div");
-  body.className = "message-content";
-  body.textContent = content;
-
-  article.append(label, body);
-  chat.appendChild(article);
-
-  if (scroll) {
-    article.scrollIntoView({ behavior: "smooth", block: "end" });
   }
 
-  return article;
-}
+  activeChatId = localStorage.getItem(KEYS.active);
 
-function saveMessage(role, content) {
-  const current = activeChat();
-  if (!current) return;
-
-  current.messages.push({
-    role,
-    content,
-    time: Date.now()
-  });
-
-  current.updatedAt = Date.now();
-
-  if (role === "user" && current.title === "New Chat") {
-    current.title = content.slice(0, 45) || "New Chat";
-  }
-
-  chats.sort((a, b) => b.updatedAt - a.updatedAt);
-  saveChats();
-}
-
-function openChat(id) {
-  if (!chats.some(c => c.id === id)) return;
-
-  activeChatId = id;
-  saveChats();
-  renderChat();
-  closeDialog("historyDialog");
-}
-
-function deleteChat(id) {
-  if (!confirm("Delete this conversation?")) return;
-
-  chats = chats.filter(c => c.id !== id);
-
-  if (activeChatId === id) {
+  if (!chats.some(c => c.id === activeChatId)) {
     activeChatId = chats[0]?.id || null;
   }
 
-  if (!activeChatId) {
-    newChat();
-  } else {
-    saveChats();
-    renderChat();
+  if (activeChatId) {
+    localStorage.setItem(KEYS.active, activeChatId);
+  }
+}
+
+function saveChats() {
+  saveJSON(KEYS.chats, chats);
+}
+
+function createId() {
+  return Date.now().toString(36) +
+    Math.random().toString(36).slice(2, 8);
+}
+
+function getActiveChat() {
+  return chats.find(c => c.id === activeChatId);
+}
+
+/* =========================================
+   CHAT MANAGEMENT
+========================================= */
+
+function createNewChat() {
+  activeChatId = null;
+  localStorage.removeItem(KEYS.active);
+
+  chat.innerHTML = "";
+  welcome.style.display = "";
+
+  clearAttachment();
+  input.value = "";
+
+  closeDrawer();
+  input.focus();
+}
+
+function ensureChat() {
+  let current = getActiveChat();
+
+  if (!current) {
+    current = {
+      id: createId(),
+      title: "New Chat",
+      messages: [],
+      updatedAt: Date.now()
+    };
+
+    chats.unshift(current);
+    activeChatId = current.id;
+
+    localStorage.setItem(KEYS.active, activeChatId);
+  }
+
+  return current;
+}
+
+function updateChatTitle(current, message) {
+  if (current.messages.length <= 1) {
+    current.title = message.slice(0, 42) || "New Chat";
+  }
+}
+
+function addMessage(role, content) {
+  const current = ensureChat();
+
+  const message = {
+    role,
+    content,
+    time: Date.now()
+  };
+
+  current.messages.push(message);
+  current.updatedAt = Date.now();
+
+  if (role === "user") {
+    updateChatTitle(current, content);
+  }
+
+  saveChats();
+  renderMessage(message);
+
+  return message;
+}
+
+function renderMessage(message) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "message " +
+    (message.role === "user" ? "user" : "assistant");
+
+  const content = document.createElement("div");
+
+  // Safe text rendering.
+  content.textContent = message.content || "";
+
+  wrapper.appendChild(content);
+  chat.appendChild(wrapper);
+
+  chat.scrollTop = chat.scrollHeight;
+  wrapper.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function openChat(id) {
+  const selected = chats.find(c => c.id === id);
+  if (!selected) return;
+
+  activeChatId = id;
+  localStorage.setItem(KEYS.active, id);
+
+  chat.innerHTML = "";
+  welcome.style.display = "none";
+
+  selected.messages.forEach(renderMessage);
+
+  closeDrawer();
+}
+
+function deleteChat(id) {
+  chats = chats.filter(c => c.id !== id);
+  saveChats();
+
+  if (activeChatId === id) {
+    createNewChat();
   }
 
   renderHistory();
 }
 
-function renameChat(id) {
-  const current = chats.find(c => c.id === id);
-  if (!current) return;
+/* =========================================
+   HISTORY
+========================================= */
 
-  const title = prompt("Enter conversation title:", current.title);
-  if (!title?.trim()) return;
-
-  current.title = title.trim().slice(0, 70);
-  saveChats();
-  renderHistory();
-}
-
-// HISTORY SEARCH
-function renderHistory() {
+function renderHistory(filter = "") {
   const list = $("historyList");
   if (!list) return;
 
-  list.replaceChildren();
+  list.innerHTML = "";
 
-  const search = ($("historySearch")?.value || "")
-    .trim()
-    .toLowerCase();
-
-  const filtered = chats.filter(item =>
-    (item.title || "New Chat").toLowerCase().includes(search) ||
-    item.messages.some(m =>
-      (m.content || "").toLowerCase().includes(search)
-    )
-  );
+  const filtered = chats
+    .filter(c => (c.title || "").toLowerCase().includes(filter.toLowerCase()))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 
   if (!filtered.length) {
-    list.textContent = search
-      ? "No matching conversations found."
-      : "No conversations yet.";
+    const empty = document.createElement("p");
+    empty.textContent = "No conversations found.";
+    empty.style.color = "#929db5";
+    empty.style.fontSize = "12px";
+    list.appendChild(empty);
     return;
   }
 
   filtered.forEach(item => {
     const row = document.createElement("div");
-    row.className = "history-item";
+    row.style.display = "flex";
+    row.style.alignItems = "center";
+    row.style.gap = "5px";
+    row.style.marginBottom = "7px";
 
     const open = document.createElement("button");
-    open.type = "button";
-    open.textContent = item.title || "New Chat";
+    open.className = "drawer-item";
+    open.style.flex = "1";
+    open.textContent = "◷ " + (item.title || "New Chat");
     open.addEventListener("click", () => openChat(item.id));
 
-    const rename = document.createElement("button");
-    rename.type = "button";
-    rename.textContent = "Rename";
-    rename.addEventListener("click", () => renameChat(item.id));
-
     const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Delete";
-    remove.addEventListener("click", () => deleteChat(item.id));
+    remove.className = "icon-button";
+    remove.textContent = "×";
+    remove.title = "Delete conversation";
+    remove.addEventListener("click", () => {
+      if (confirm("Delete this conversation?")) {
+        deleteChat(item.id);
+      }
+    });
 
-    row.append(open, rename, remove);
+    row.append(open, remove);
     list.appendChild(row);
   });
 }
 
-// OPEN PERSONAL MEMORY FROM MENU
-function openPersonalMemory() {
-  closeDialog("historyDialog");
-  openSettings();
+/* =========================================
+   DRAWER
+========================================= */
 
-  const field = $("personalMemory") || $("memoryText");
-
-  if (field) {
-    setTimeout(() => field.focus(), 100);
-  }
+function openDrawer() {
+  $("sideDrawer").classList.add("open");
+  $("drawerOverlay").classList.add("open");
+  renderHistory();
 }
 
-// FILE EXTRACTION
+function closeDrawer() {
+  $("sideDrawer").classList.remove("open");
+  $("drawerOverlay").classList.remove("open");
+}
+
+$("menuBtn").addEventListener("click", openDrawer);
+$("closeDrawer").addEventListener("click", closeDrawer);
+$("drawerOverlay").addEventListener("click", closeDrawer);
+
+$("newChatBtn").addEventListener("click", createNewChat);
+
+$("historyBtn").addEventListener("click", () => {
+  $("historyPanel").scrollIntoView({
+    behavior: "smooth",
+    block: "start"
+  });
+  renderHistory();
+});
+
+$("historySearch").addEventListener("input", e => {
+  renderHistory(e.target.value);
+});
+
+/* =========================================
+   SETTINGS
+========================================= */
+
+function openSettings() {
+  $("provider").value = settings.provider;
+  $("accessCode").value = settings.accessCode;
+  $("memoryToggle").value = String(settings.memory);
+
+  closeDrawer();
+  $("settingsDialog").showModal();
+}
+
+$("settingsBtn").addEventListener("click", openSettings);
+
+$("closeSettings").addEventListener("click", () => {
+  $("settingsDialog").close();
+});
+
+$("saveSettings").addEventListener("click", () => {
+  settings.provider = $("provider").value;
+  settings.accessCode = $("accessCode").value.trim();
+  settings.memory = $("memoryToggle").value === "true";
+
+  saveSettingsData();
+
+  $("settingsDialog").close();
+  alert("Settings saved successfully.");
+});
+
+/* =========================================
+   PERSONAL MEMORY
+========================================= */
+
+function getMemory() {
+  return localStorage.getItem(KEYS.memory) || "";
+}
+
+function openMemory() {
+  $("memoryText").value = getMemory();
+
+  closeDrawer();
+  $("memoryDialog").showModal();
+}
+
+$("memoryBtn").addEventListener("click", openMemory);
+
+$("closeMemory").addEventListener("click", () => {
+  $("memoryDialog").close();
+});
+
+$("saveMemory").addEventListener("click", () => {
+  localStorage.setItem(
+    KEYS.memory,
+    $("memoryText").value.trim()
+  );
+
+  $("memoryDialog").close();
+  alert("Personal memory saved.");
+});
+
+/* =========================================
+   CAPABILITY CARDS
+========================================= */
+
+document.querySelectorAll(".capability-card").forEach(button => {
+  button.addEventListener("click", () => {
+    input.value = button.dataset.prompt || "";
+    welcome.style.display = "none";
+    input.focus();
+    input.dispatchEvent(new Event("input"));
+  });
+});
+
+/* =========================================
+   ATTACHMENTS
+========================================= */
+
+$("fileBtn").addEventListener("click", () => {
+  $("fileInput").click();
+});
+
+$("fileInput").addEventListener("change", async e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  try {
+    const name = file.name.toLowerCase();
+    let extractedText = "";
+
+    if (file.type === "application/pdf" || name.endsWith(".pdf")) {
+      if (!window.pdfjsLib) {
+        throw new Error("PDF reader could not load.");
+      }
+
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+      const buffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({
+        data: buffer
+      }).promise;
+
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const data = await page.getTextContent();
+
+        extractedText += data.items
+          .map(item => item.str)
+          .join(" ") + "\n";
+      }
+
+    } else if (
+      file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+      name.endsWith(".docx")
+    ) {
+      if (!window.mammoth) {
+        throw new Error("DOCX reader could not load.");
+      }
+
+      const buffer = await file.arrayBuffer();
+      const result = await mammoth.extractRawText({
+        arrayBuffer: buffer
+      });
+
+      extractedText = result.value;
+
+    } else if (file.type.startsWith("image/")) {
+      const dataUrl = await readFileAsDataURL(file);
+
+      attachment = {
+        name: file.name,
+        type: "image",
+        data: dataUrl
+      };
+
+      showAttachment(file.name);
+      e.target.value = "";
+      return;
+
+    } else {
+      extractedText = await file.text();
+    }
+
+    if (!extractedText.trim()) {
+      throw new Error("No readable text found in this file.");
+    }
+
+    attachment = {
+      name: file.name,
+      type: "document",
+      text: extractedText.slice(0, 30000)
+    };
+
+    showAttachment(file.name);
+
+  } catch (error) {
+    alert("File error: " + error.message);
+  }
+
+  e.target.value = "";
+});
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read file."));
+
+    reader.readAsDataURL(file);
+  });
+}
+
 function showAttachment(name) {
   const preview = $("attachmentPreview");
-  if (preview) preview.textContent = "Attached: " + name;
+  preview.innerHTML = "";
+
+  const tag = document.createElement("div");
+  tag.style.cssText =
+    "padding:8px 12px;border:1px solid #34435c;border-radius:9px;font-size:12px;color:#dce7ff;";
+
+  const label = document.createElement("span");
+  label.textContent = "📎 " + name + " ";
+
+  const remove = document.createElement("button");
+  remove.textContent = "×";
+  remove.style.cssText =
+    "border:0;background:transparent;color:#fff;font-size:17px;margin-left:8px;";
+  remove.addEventListener("click", clearAttachment);
+
+  tag.append(label, remove);
+  preview.appendChild(tag);
 }
 
 function clearAttachment() {
   attachment = null;
-
-  const preview = $("attachmentPreview");
-  if (preview) preview.textContent = "";
-
-  const fileInput = $("fileInput");
-  if (fileInput) fileInput.value = "";
+  $("attachmentPreview").innerHTML = "";
+  $("fileInput").value = "";
 }
 
-async function readPDF(file) {
-  const pdfjs = await import(
-    "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs"
-  );
+/* =========================================
+   AI CONNECTION
+========================================= */
 
-  pdfjs.GlobalWorkerOptions.workerSrc =
-    "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
-
-  const buffer = await file.arrayBuffer();
-  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
-
-  let result = "";
-
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-    const page = await pdf.getPage(pageNumber);
-    const content = await page.getTextContent();
-
-    const pageText = content.items
-      .map(item => item.str || "")
-      .join(" ");
-
-    result += `\n\n--- Page ${pageNumber} ---\n${pageText}`;
-
-    if (result.length > 100000) {
-      throw new Error("PDF text is too large. Please use a smaller PDF.");
-    }
-  }
-
-  return result;
-}
-
-async function readDOCX(file) {
-  const mammoth = await import(
-    "https://cdn.jsdelivr.net/npm/mammoth@1.9.0/+esm"
-  );
-
-  const buffer = await file.arrayBuffer();
-  const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-
-  return result.value;
-}
-
-async function readAttachment(file) {
-  const name = file.name.toLowerCase();
-
-  if (file.type.startsWith("image/")) {
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      throw new Error("Supported images: JPG, PNG and WEBP.");
-    }
-
-    if (file.size > 4 * 1024 * 1024) {
-      throw new Error("Image must be smaller than 4 MB.");
-    }
-
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error("Image reading failed."));
-      reader.readAsDataURL(file);
-    });
-
-    attachment = {
-      kind: "image",
-      name: file.name,
-      mimeType: file.type,
-      data: String(dataUrl).split(",")[1]
-    };
-
-    showAttachment(file.name);
-    return;
-  }
-
-  if (file.size > 10 * 1024 * 1024) {
-    throw new Error("Document must be smaller than 10 MB.");
-  }
-
-  let extracted = "";
-
-  if (name.endsWith(".pdf") || file.type === "application/pdf") {
-    extracted = await readPDF(file);
-  } else if (name.endsWith(".docx")) {
-    extracted = await readDOCX(file);
-  } else if (
-    /\.(txt|md|csv|json|html|log|xml)$/i.test(name) ||
-    file.type.startsWith("text/")
-  ) {
-    extracted = await file.text();
-  } else {
-    throw new Error(
-      "Supported formats: PDF, DOCX, TXT, MD, CSV, JSON, HTML, XML and LOG."
-    );
-  }
-
-  if (!extracted.trim()) {
-    throw new Error("No readable text found in this document.");
-  }
-
-  attachment = {
-    kind: "text",
-    name: file.name,
-    content: extracted.slice(0, 100000)
-  };
-
-  showAttachment(file.name);
-}
-
-// SEND MESSAGE
 async function sendMessage() {
   if (busy) return;
 
-  const typed = input?.value.trim() || "";
+  const userText = input.value.trim();
 
-  if (!typed && !attachment) return;
+  if (!userText && !attachment) return;
 
-  const current = activeChat();
-  if (!current) return;
-
-  if (typed.toLowerCase().startsWith("/remember")) {
-    const command = typed;
-    input.value = "";
-    addMessage("user", command);
-    saveMessage("user", command);
-    rememberCommand(command);
+  if (!settings.accessCode) {
+    alert("Please set your Samantha access code in Settings first.");
+    openSettings();
     return;
   }
 
-  const file = attachment;
-  let message = typed || "Please analyze the attached file.";
+  let messageText = userText;
 
-  if (file?.kind === "text") {
-    message +=
-      "\n\nDocument: " + file.name +
-      "\n\nExtracted document content:\n" + file.content;
+  if (attachment?.type === "document") {
+    messageText +=
+      "\n\nAttached document: " + attachment.name +
+      "\n\nDocument content:\n" + attachment.text;
   }
 
-  const previous = current.messages
-    .filter(m => ["user", "assistant"].includes(m.role))
-    .slice(-23)
-    .map(m => ({ role: m.role, content: m.content }));
+  if (attachment?.type === "image") {
+    messageText +=
+      "\n\nImage attached: " + attachment.name +
+      "\nImage data is attached separately.";
+  }
+
+  const imageAttachment =
+    attachment?.type === "image" ? attachment : null;
 
   input.value = "";
-  clearAttachment();
+  welcome.style.display = "none";
+
+  const current = ensureChat();
+
+  addMessage("user", userText || (
+    attachment ? "Please analyze this attachment: " + attachment.name : ""
+  ));
+
+  const conversation = current.messages
+    .slice(-20)
+    .map(m => ({
+      role: m.role,
+      content: m.content
+    }));
+
+  // Include the current attachment text in the request.
+  if (conversation.length) {
+    conversation[conversation.length - 1].content = messageText;
+  }
+
+  const memory = settings.memory ? getMemory() : "";
 
   busy = true;
-  if (sendBtn) sendBtn.disabled = true;
+  sendBtn.disabled = true;
+  $("status").textContent = "Thinking...";
 
-  const status = $("status");
-  if (status) status.textContent = "Samantha is thinking...";
-
-  addMessage("user", message);
-  saveMessage("user", message);
-
-  const replyElement = addMessage("assistant", "Thinking...");
+  const typing = document.createElement("div");
+  typing.className = "message assistant";
+  typing.textContent = "Samantha is thinking...";
+  chat.appendChild(typing);
 
   try {
-    const body = {
-      messages: [
-        ...previous,
-        { role: "user", content: message }
-      ],
+    const payload = {
+      messages: conversation,
       provider: settings.provider,
-      memory: getMemory()
+      memory
     };
 
-    if (file?.kind === "image") {
-      body.attachment = {
+    if (imageAttachment) {
+      payload.image = {
         kind: "image",
-        mimeType: file.mimeType,
-        data: file.data
+        mimeType: imageAttachment.data.split(";")[0].split(":")[1],
+        data: imageAttachment.data.split(",")[1]
       };
     }
 
@@ -568,240 +580,70 @@ async function sendMessage() {
         "Content-Type": "application/json",
         "X-Samantha-Access": settings.accessCode
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(payload)
     });
 
-    let data;
-
-    try {
-      data = await response.json();
-    } catch {
-      throw new Error("Server returned an invalid response.");
-    }
+    const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || `Server error ${response.status}`);
+      throw new Error(data.error || "Server request failed.");
     }
 
-    const answer = data.reply || "I could not generate a response.";
-
-    if (replyElement) {
-      replyElement.querySelector(".message-content").textContent = answer;
+    if (!data.reply) {
+      throw new Error("The AI server returned an empty response.");
     }
 
-    saveMessage("assistant", answer);
+    typing.remove();
 
-    if (settings.voiceResponse && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+    addMessage("assistant", data.reply);
 
-      const speech = new SpeechSynthesisUtterance(answer);
-      speech.lang = "hi-IN";
-      window.speechSynthesis.speak(speech);
+    if (settings.memory) {
+      saveChats();
     }
 
   } catch (error) {
-    replyElement?.remove();
+    typing.remove();
 
     addMessage(
       "assistant",
       "Connection error: " + error.message +
-      "\nPlease check your deployment, access code and AI configuration."
+      "\nPlease check your deployment and AI configuration."
     );
 
-    if (status) status.textContent = "Connection error";
-
   } finally {
+    clearAttachment();
+
     busy = false;
-    if (sendBtn) sendBtn.disabled = false;
-
-    if (status) status.textContent = "Hybrid AI Assistant";
-  }
-}
-
-// SETTINGS
-function openSettings() {
-  if ($("provider")) $("provider").value = settings.provider;
-  if ($("accessCode")) $("accessCode").value = settings.accessCode;
-
-  if ($("memoryToggle")) {
-    $("memoryToggle").value = settings.saveHistory ? "on" : "off";
-  }
-
-  const voice = $("voiceResponseToggle");
-  if (voice) voice.checked = settings.voiceResponse;
-
-  loadMemoryEditor();
-  $("settingsDialog")?.showModal();
-}
-
-function saveSettingsForm() {
-  if ($("provider")) settings.provider = $("provider").value;
-  if ($("accessCode")) settings.accessCode = $("accessCode").value;
-
-  if ($("memoryToggle")) {
-    settings.saveHistory = $("memoryToggle").value !== "off";
-  }
-
-  const voice = $("voiceResponseToggle");
-  if (voice) settings.voiceResponse = voice.checked;
-
-  saveSettings();
-
-  if (!settings.saveHistory) {
-    localStorage.removeItem(KEYS.chats);
-    localStorage.removeItem(KEYS.active);
-    chats = [];
-    activeChatId = null;
-    newChat();
-  }
-
-  closeDialog("settingsDialog");
-  alert("Settings saved.");
-}
-
-// CAPABILITY CARDS
-document.querySelectorAll(".capability-card").forEach(card => {
-  card.addEventListener("click", () => {
-    const prompt = card.dataset.prompt || "";
-
-    if (card.textContent.toLowerCase().includes("voice assistant")) {
-      $("voiceBtn")?.click();
-      return;
-    }
-
-    if (!input) return;
-
-    input.value = prompt;
+    sendBtn.disabled = false;
+    $("status").textContent = "Hybrid AI Assistant";
     input.focus();
-  });
-});
-
-// SWIPE UP TO START NEW CHAT
-const composer = document.querySelector(".composer");
-
-let swipeStartY = 0;
-let swipeStartX = 0;
-
-composer?.addEventListener("touchstart", event => {
-  const touch = event.touches[0];
-  const rect = composer.getBoundingClientRect();
-
-  // Gesture starts only near the top edge of the composer.
-  if (touch.clientY - rect.top > 35) {
-    swipeStartY = 0;
-    return;
   }
+}
 
-  swipeStartY = touch.clientY;
-  swipeStartX = touch.clientX;
-}, { passive: true });
+sendBtn.addEventListener("click", sendMessage);
 
-composer?.addEventListener("touchend", event => {
-  if (!swipeStartY) return;
-
-  const touch = event.changedTouches[0];
-  const deltaY = swipeStartY - touch.clientY;
-  const deltaX = Math.abs(swipeStartX - touch.clientX);
-
-  swipeStartY = 0;
-
-  if (deltaY > 85 && deltaX < 65) {
-    if (!busy) newChat();
-  }
-}, { passive: true });
-
-// EVENT LISTENERS
-sendBtn?.addEventListener("click", sendMessage);
-
-input?.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
+input.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
     sendMessage();
   }
 });
 
-$("fileBtn")?.addEventListener("click", () => $("fileInput")?.click());
-
-$("fileInput")?.addEventListener("change", async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-
-  try {
-    const preview = $("attachmentPreview");
-    if (preview) preview.textContent = "Reading " + file.name + "...";
-
-    await readAttachment(file);
-  } catch (error) {
-    clearAttachment();
-    alert(error.message);
-  }
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 140) + "px";
 });
 
-$("settingsBtn")?.addEventListener("click", () => {
-  closeDialog("historyDialog");
-  openSettings();
-});
+/* =========================================
+   VOICE INPUT
+========================================= */
 
-$("closeSettings")?.addEventListener("click", () => {
-  closeDialog("settingsDialog");
-});
-
-$("saveSettings")?.addEventListener("click", saveSettingsForm);
-
-$("historyBtn")?.addEventListener("click", () => {
-  renderHistory();
-  $("historyDialog")?.showModal();
-});
-
-$("closeHistory")?.addEventListener("click", () => {
-  closeDialog("historyDialog");
-});
-
-$("newChatBtn")?.addEventListener("click", newChat);
-$("historyNewChat")?.addEventListener("click", newChat);
-
-$("historySearch")?.addEventListener("input", renderHistory);
-
-$("drawerMemoryBtn")?.addEventListener("click", openPersonalMemory);
-
-$("saveMemory")?.addEventListener("click", saveMemoryEditor);
-$("savePersonalMemory")?.addEventListener("click", saveMemoryEditor);
-$("clearMemory")?.addEventListener("click", clearMemory);
-$("clearPersonalMemory")?.addEventListener("click", clearMemory);
-
-$("clearChat")?.addEventListener("click", () => {
-  const current = activeChat();
-  if (!current || !confirm("Clear this conversation?")) return;
-
-  current.messages = [];
-  current.title = "New Chat";
-  current.updatedAt = Date.now();
-
-  saveChats();
-  renderChat();
-  closeDialog("settingsDialog");
-});
-
-$("deleteAllChats")?.addEventListener("click", () => {
-  if (!confirm("Delete all saved conversations?")) return;
-
-  chats = [];
-  activeChatId = null;
-
-  localStorage.removeItem(KEYS.chats);
-  localStorage.removeItem(KEYS.active);
-
-  newChat();
-  renderHistory();
-});
-
-// VOICE INPUT
-$("voiceBtn")?.addEventListener("click", () => {
+$("voiceBtn").addEventListener("click", () => {
   const SpeechRecognition =
     window.SpeechRecognition || window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
-    alert("Voice recognition is not supported in this browser.");
+    alert("Voice input is not supported in this browser.");
     return;
   }
 
@@ -813,36 +655,73 @@ $("voiceBtn")?.addEventListener("click", () => {
 
   recognition = new SpeechRecognition();
   recognition.lang = "hi-IN";
-  recognition.interimResults = false;
   recognition.continuous = false;
+  recognition.interimResults = false;
 
   recognition.onstart = () => {
-    if ($("status")) $("status").textContent = "Listening...";
+    $("status").textContent = "Listening...";
   };
 
   recognition.onresult = event => {
-    input.value += event.results[0][0].transcript;
+    const transcript = event.results[0][0].transcript;
+    input.value += (input.value ? " " : "") + transcript;
+    input.dispatchEvent(new Event("input"));
   };
 
-  recognition.onerror = () => {
-    if ($("status")) $("status").textContent = "Voice input unavailable";
+  recognition.onerror = event => {
+    console.error("Voice error:", event.error);
   };
 
   recognition.onend = () => {
     recognition = null;
-    if ($("status")) $("status").textContent = "Hybrid AI Assistant";
+    $("status").textContent = "Hybrid AI Assistant";
   };
 
   recognition.start();
 });
 
-// START APP
-loadSettings();
+/* =========================================
+   SWIPE UP TO NEW CHAT
+========================================= */
+
+let touchStartY = 0;
+
+document.addEventListener("touchstart", event => {
+  touchStartY = event.changedTouches[0].screenY;
+}, { passive: true });
+
+document.addEventListener("touchend", event => {
+  const touchEndY = event.changedTouches[0].screenY;
+  const distance = touchStartY - touchEndY;
+
+  const nearBottom =
+    window.innerHeight - event.changedTouches[0].clientY < 130;
+
+  if (distance > 100 && nearBottom && !busy) {
+    createNewChat();
+  }
+}, { passive: true });
+
+/* =========================================
+   INITIALIZE
+========================================= */
+
 loadChats();
-loadMemoryEditor();
+
+if (activeChatId) {
+  openChat(activeChatId);
+} else {
+  welcome.style.display = "";
+}
+
+renderHistory();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(console.error);
+    navigator.serviceWorker.register("./sw.js").catch(error => {
+      console.warn("Service worker registration failed:", error);
+    });
   });
 }
+
+console.log("Samantha AI initialized.");
