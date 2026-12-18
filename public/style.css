@@ -227,7 +227,6 @@ button:active {
 
 /* CAPABILITY CARDS */
 
-
 .capabilities {
   width: 100%;
   max-width: 850px;
@@ -282,8 +281,6 @@ button:active {
   .capability-card span:last-child {
     font-size: 11px;
   }
-}
-
 
 /* CHAT */
 
