@@ -159,8 +159,12 @@ async function sendMessage() {
     $("status").textContent = "Hybrid AI Assistant";
   }
 }
+sendBtn.addEventListener("click", sendMessage);
 
-
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    sendMessage();
   }
 });
 
