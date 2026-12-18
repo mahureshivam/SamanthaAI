@@ -79,8 +79,8 @@ function providerError(message,status=502){
  const e=new Error(message);e.status=status;return e;
 }
 export async function onRequestPost({request,env}){
- if(!env.SAMANTHA_ACCESS_CODE)return json({error:"Server security is not configured. Set SAMANTHA_ACCESS_CODE before enabling chat."},503);
- if(request.headers.get("X-Samantha-Access")!==env.SAMANTHA_ACCESS_CODE)return json({error:"Access denied. Enter the correct Samantha access code in Settings."},401);
+ if(!env.SAMANTHA_ACCESS_ACODE)return json({error:"Server security is not configured. Set SAMANTHA_ACCESS_ACODE before enabling chat."},503);
+ if(request.headers.get("X-Samantha-Access")!==env.SAMANTHA_ACCESS_ACODE)return json({error:"Access denied. Enter the correct Samantha access acode in Settings."},401);
  const declared=Number(request.headers.get("Content-Length")||0);
  if(declared>6_500_000)return json({error:"Request is too large. Reduce the image or attachment size."},413);
  let raw;try{raw=await request.text()}catch{return json({error:"Could not read request body."},400)}
