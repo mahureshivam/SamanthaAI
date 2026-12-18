@@ -4,7 +4,7 @@ export async function onRequestGet({env}){
   version:"2.1.0",
   api:"online",
   providers:{openai:Boolean(env.OPENAI_API_KEY),gemini:Boolean(env.GEMINI_API_KEY)},
-  accessControlConfigured:Boolean(env.SAMANTHA_ACCESS_ACODE),
+  accessControlConfigured:Boolean(env.SAMANTHA_ACCESS_CODE),
   capabilities:{
    chat:true,hybridFallback:true,providerRetry:true,providerStatus:true,localBrowserMemory:true,taskPlanning:true,
    voiceBrowser:true,textAttachments:true,imageUnderstandingEndpoint:true,
