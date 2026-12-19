@@ -1,8 +1,9 @@
+
 "use strict";
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   Frontend Application
+   Upgraded Frontend Application
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -19,34 +20,67 @@ const KEYS = {
   settings: "sam_settings_v2"
 };
 
+const DEFAULT_SETTINGS = {
+  provider: localStorage.getItem("sam_provider") || "hybrid",
+  accessCode: localStorage.getItem("sam_access") || "",
+  memory: localStorage.getItem("sam_memory") !== "false",
+  voiceResponse: false
+};
+
 let chats = [];
 let activeChatId = null;
 let attachment = null;
 let busy = false;
 let recognition = null;
+let speechEnabled = false;
 
 /* =========================================
-   STORAGE
+   SAFE HELPERS
 ========================================= */
 
 function loadJSON(key, fallback) {
   try {
     const value = localStorage.getItem(key);
     return value ? JSON.parse(value) : fallback;
-  } catch {
+  } catch (error) {
+    console.warn("Storage read error:", key, error);
     return fallback;
   }
 }
 
 function saveJSON(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    console.error("Storage save error:", error);
+    alert("Storage is full or unavailable. Please export or remove old chats.");
+    return false;
+  }
 }
 
-let settings = loadJSON(KEYS.settings, {
-  provider: localStorage.getItem("sam_provider") || "hybrid",
-  accessCode: localStorage.getItem("sam_access") || "",
-  memory: localStorage.getItem("sam_memory") !== "false"
-});
+function createId() {
+  return Date.now().toString(36) +
+    Math.random().toString(36).slice(2, 9);
+}
+
+function getActiveChat() {
+  return chats.find(item => item.id === activeChatId);
+}
+
+function updateStatus(message) {
+  const status = $("status");
+  if (status) status.textContent = message;
+}
+
+/* =========================================
+   SETTINGS AND STORAGE
+========================================= */
+
+let settings = {
+  ...DEFAULT_SETTINGS,
+  ...loadJSON(KEYS.settings, {})
+};
 
 function saveSettingsData() {
   saveJSON(KEYS.settings, settings);
@@ -57,13 +91,16 @@ function saveSettingsData() {
 }
 
 function loadChats() {
-  chats = loadJSON(KEYS.chats, []);
+  const stored = loadJSON(KEYS.chats, []);
 
-  // Migrate older history if available.
+  chats = Array.isArray(stored)
+    ? stored.filter(item => item && item.id)
+    : [];
+
   if (!chats.length) {
     const oldHistory = loadJSON("sam_history", []);
 
-    if (oldHistory.length) {
+    if (Array.isArray(oldHistory) && oldHistory.length) {
       chats = [{
         id: createId(),
         title: "Previous Conversation",
@@ -75,10 +112,16 @@ function loadChats() {
     }
   }
 
+  chats.forEach(item => {
+    if (!Array.isArray(item.messages)) item.messages = [];
+    if (!item.title) item.title = "New Chat";
+    if (!item.updatedAt) item.updatedAt = Date.now();
+  });
+
   activeChatId = localStorage.getItem(KEYS.active);
 
-  if (!chats.some(c => c.id === activeChatId)) {
-    activeChatId = chats[0]?.id || null;
+  if (!chats.some(item => item.id === activeChatId)) {
+    activeChatId = null;
   }
 
   if (activeChatId) {
@@ -87,16 +130,7 @@ function loadChats() {
 }
 
 function saveChats() {
-  saveJSON(KEYS.chats, chats);
-}
-
-function createId() {
-  return Date.now().toString(36) +
-    Math.random().toString(36).slice(2, 8);
-}
-
-function getActiveChat() {
-  return chats.find(c => c.id === activeChatId);
+  return saveJSON(KEYS.chats, chats);
 }
 
 /* =========================================
@@ -104,17 +138,26 @@ function getActiveChat() {
 ========================================= */
 
 function createNewChat() {
+  if (window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
+
   activeChatId = null;
   localStorage.removeItem(KEYS.active);
 
-  chat.innerHTML = "";
-  welcome.style.display = "";
+  if (chat) chat.innerHTML = "";
+  if (welcome) welcome.style.display = "";
 
   clearAttachment();
-  input.value = "";
+
+  if (input) {
+    input.value = "";
+    input.style.height = "auto";
+    input.focus();
+  }
 
   closeDrawer();
-  input.focus();
+  renderHistory();
 }
 
 function ensureChat() {
@@ -139,18 +182,30 @@ function ensureChat() {
 
 function updateChatTitle(current, message) {
   if (current.messages.length <= 1) {
-    current.title = message.slice(0, 42) || "New Chat";
+    const cleanTitle = String(message || "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    current.title = cleanTitle.slice(0, 42) || "New Chat";
   }
 }
 
-function addMessage(role, content) {
+function addMessage(role, content, fileInfo = null) {
   const current = ensureChat();
 
   const message = {
+    id: createId(),
     role,
-    content,
+    content: String(content || ""),
     time: Date.now()
   };
+
+  if (fileInfo) {
+    message.attachment = {
+      name: fileInfo.name,
+      type: fileInfo.type
+    };
+  }
 
   current.messages.push(message);
   current.updatedAt = Date.now();
@@ -162,28 +217,46 @@ function addMessage(role, content) {
   saveChats();
   renderMessage(message);
 
+  renderHistory();
+
   return message;
 }
 
 function renderMessage(message) {
   const wrapper = document.createElement("div");
-  wrapper.className = "message " +
+
+  wrapper.className =
+    "message " +
     (message.role === "user" ? "user" : "assistant");
 
   const content = document.createElement("div");
-
-  // Safe text rendering.
+  content.className = "message-content";
   content.textContent = message.content || "";
 
   wrapper.appendChild(content);
-  chat.appendChild(wrapper);
 
-  chat.scrollTop = chat.scrollHeight;
-  wrapper.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (message.attachment) {
+    const fileLabel = document.createElement("div");
+    fileLabel.className = "message-attachment";
+    fileLabel.textContent =
+      "📎 " + message.attachment.name;
+
+    wrapper.appendChild(fileLabel);
+  }
+
+  if (chat) {
+    chat.appendChild(wrapper);
+    chat.scrollTop = chat.scrollHeight;
+
+    wrapper.scrollIntoView({
+      block: "nearest",
+      behavior: "smooth"
+    });
+  }
 }
 
 function openChat(id) {
-  const selected = chats.find(c => c.id === id);
+  const selected = chats.find(item => item.id === id);
   if (!selected) return;
 
   activeChatId = id;
@@ -198,7 +271,12 @@ function openChat(id) {
 }
 
 function deleteChat(id) {
-  chats = chats.filter(c => c.id !== id);
+  if (busy) {
+    alert("Please wait until the current response finishes.");
+    return;
+  }
+
+  chats = chats.filter(item => item.id !== id);
   saveChats();
 
   if (activeChatId === id) {
@@ -208,8 +286,33 @@ function deleteChat(id) {
   renderHistory();
 }
 
+function renameChat(id) {
+  const item = chats.find(chatItem => chatItem.id === id);
+  if (!item) return;
+
+  const newTitle = prompt(
+    "Enter a new conversation name:",
+    item.title || "New Chat"
+  );
+
+  if (newTitle === null) return;
+
+  const cleanTitle = newTitle.trim();
+
+  if (!cleanTitle) {
+    alert("Chat name cannot be empty.");
+    return;
+  }
+
+  item.title = cleanTitle.slice(0, 60);
+  item.updatedAt = Date.now();
+
+  saveChats();
+  renderHistory($("historySearch")?.value || "");
+}
+
 /* =========================================
-   HISTORY
+   CHAT HISTORY
 ========================================= */
 
 function renderHistory(filter = "") {
@@ -218,8 +321,13 @@ function renderHistory(filter = "") {
 
   list.innerHTML = "";
 
-  const filtered = chats
-    .filter(c => (c.title || "").toLowerCase().includes(filter.toLowerCase()))
+  const search = filter.toLowerCase().trim();
+
+  const filtered = [...chats]
+    .filter(item => {
+      const title = (item.title || "").toLowerCase();
+      return title.includes(search);
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   if (!filtered.length) {
@@ -233,63 +341,69 @@ function renderHistory(filter = "") {
 
   filtered.forEach(item => {
     const row = document.createElement("div");
-    row.style.display = "flex";
-    row.style.alignItems = "center";
-    row.style.gap = "5px";
-    row.style.marginBottom = "7px";
+    row.className = "history-row";
 
     const open = document.createElement("button");
-    open.className = "drawer-item";
-    open.style.flex = "1";
+    open.className = "drawer-item history-open";
     open.textContent = "◷ " + (item.title || "New Chat");
     open.addEventListener("click", () => openChat(item.id));
 
+    const rename = document.createElement("button");
+    rename.className = "icon-button history-rename";
+    rename.textContent = "✎";
+    rename.title = "Rename conversation";
+    rename.setAttribute("aria-label", "Rename conversation");
+    rename.addEventListener("click", () => renameChat(item.id));
+
     const remove = document.createElement("button");
-    remove.className = "icon-button";
+    remove.className = "icon-button history-delete";
     remove.textContent = "×";
     remove.title = "Delete conversation";
+    remove.setAttribute("aria-label", "Delete conversation");
+
     remove.addEventListener("click", () => {
       if (confirm("Delete this conversation?")) {
         deleteChat(item.id);
       }
     });
 
-    row.append(open, remove);
+    row.append(open, rename, remove);
     list.appendChild(row);
   });
 }
 
 /* =========================================
-   DRAWER
+   SIDE DRAWER
 ========================================= */
 
 function openDrawer() {
-  $("sideDrawer").classList.add("open");
-  $("drawerOverlay").classList.add("open");
+  $("sideDrawer")?.classList.add("open");
+  $("drawerOverlay")?.classList.add("open");
   renderHistory();
 }
 
 function closeDrawer() {
-  $("sideDrawer").classList.remove("open");
-  $("drawerOverlay").classList.remove("open");
+  $("sideDrawer")?.classList.remove("open");
+  $("drawerOverlay")?.classList.remove("open");
 }
 
-$("menuBtn").addEventListener("click", openDrawer);
-$("closeDrawer").addEventListener("click", closeDrawer);
-$("drawerOverlay").addEventListener("click", closeDrawer);
+$("menuBtn")?.addEventListener("click", openDrawer);
+$("closeDrawer")?.addEventListener("click", closeDrawer);
+$("drawerOverlay")?.addEventListener("click", closeDrawer);
 
-$("newChatBtn").addEventListener("click", createNewChat);
+$("newChatBtn")?.addEventListener("click", createNewChat);
 
-$("historyBtn").addEventListener("click", () => {
-  $("historyPanel").scrollIntoView({
+$("historyBtn")?.addEventListener("click", () => {
+  $("historyPanel")?.scrollIntoView({
     behavior: "smooth",
     block: "start"
   });
+
   renderHistory();
 });
 
-$("historySearch").addEventListener("input", e => {
-  renderHistory(e.target.value);
+$("historySearch")?.addEventListener("input", event => {
+  renderHistory(event.target.value);
 });
 
 /* =========================================
@@ -301,24 +415,35 @@ function openSettings() {
   $("accessCode").value = settings.accessCode;
   $("memoryToggle").value = String(settings.memory);
 
+  const voiceToggle = $("voiceResponseToggle");
+  if (voiceToggle) {
+    voiceToggle.value = String(settings.voiceResponse);
+  }
+
   closeDrawer();
-  $("settingsDialog").showModal();
+  $("settingsDialog")?.showModal();
 }
 
-$("settingsBtn").addEventListener("click", openSettings);
+$("settingsBtn")?.addEventListener("click", openSettings);
 
-$("closeSettings").addEventListener("click", () => {
-  $("settingsDialog").close();
+$("closeSettings")?.addEventListener("click", () => {
+  $("settingsDialog")?.close();
 });
 
-$("saveSettings").addEventListener("click", () => {
+$("saveSettings")?.addEventListener("click", () => {
   settings.provider = $("provider").value;
   settings.accessCode = $("accessCode").value.trim();
   settings.memory = $("memoryToggle").value === "true";
 
+  const voiceToggle = $("voiceResponseToggle");
+
+  if (voiceToggle) {
+    settings.voiceResponse = voiceToggle.value === "true";
+  }
+
   saveSettingsData();
 
-  $("settingsDialog").close();
+  $("settingsDialog")?.close();
   alert("Settings saved successfully.");
 });
 
@@ -334,24 +459,68 @@ function openMemory() {
   $("memoryText").value = getMemory();
 
   closeDrawer();
-  $("memoryDialog").showModal();
+  $("memoryDialog")?.showModal();
 }
 
-$("memoryBtn").addEventListener("click", openMemory);
+$("memoryBtn")?.addEventListener("click", openMemory);
 
-$("closeMemory").addEventListener("click", () => {
-  $("memoryDialog").close();
+$("closeMemory")?.addEventListener("click", () => {
+  $("memoryDialog")?.close();
 });
 
-$("saveMemory").addEventListener("click", () => {
-  localStorage.setItem(
-    KEYS.memory,
-    $("memoryText").value.trim()
+$("saveMemory")?.addEventListener("click", () => {
+  try {
+    localStorage.setItem(
+      KEYS.memory,
+      $("memoryText").value.trim()
+    );
+
+    $("memoryDialog")?.close();
+    alert("Personal memory saved.");
+  } catch (error) {
+    alert("Could not save memory. Device storage may be full.");
+  }
+});
+
+/* =========================================
+   VOICE RESPONSE
+========================================= */
+
+function speakResponse(text) {
+  if (!settings.voiceResponse) return;
+
+  if (!("speechSynthesis" in window)) {
+    console.warn("Speech synthesis is not supported.");
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(
+    String(text || "").slice(0, 5000)
   );
 
-  $("memoryDialog").close();
-  alert("Personal memory saved.");
-});
+  utterance.lang = "hi-IN";
+  utterance.rate = 1;
+  utterance.pitch = 1;
+  utterance.volume = 1;
+
+  const voices = window.speechSynthesis.getVoices();
+
+  const hindiVoice = voices.find(voice =>
+    voice.lang.toLowerCase().startsWith("hi")
+  );
+
+  if (hindiVoice) {
+    utterance.voice = hindiVoice;
+  }
+
+  utterance.onerror = event => {
+    console.warn("Voice response error:", event.error);
+  };
+
+  window.speechSynthesis.speak(utterance);
+}
 
 /* =========================================
    CAPABILITY CARDS
@@ -359,47 +528,59 @@ $("saveMemory").addEventListener("click", () => {
 
 document.querySelectorAll(".capability-card").forEach(button => {
   button.addEventListener("click", () => {
+    if (!input) return;
+
     input.value = button.dataset.prompt || "";
-    welcome.style.display = "none";
+
+    if (welcome) welcome.style.display = "none";
+
     input.focus();
     input.dispatchEvent(new Event("input"));
   });
 });
 
 /* =========================================
-   ATTACHMENTS
+   FILE ATTACHMENTS
 ========================================= */
 
-$("fileBtn").addEventListener("click", () => {
-  $("fileInput").click();
+$("fileBtn")?.addEventListener("click", () => {
+  $("fileInput")?.click();
 });
 
-$("fileInput").addEventListener("change", async e => {
-  const file = e.target.files?.[0];
+$("fileInput")?.addEventListener("change", async event => {
+  const file = event.target.files?.[0];
   if (!file) return;
 
   try {
+    if (file.size > 12 * 1024 * 1024) {
+      throw new Error("File is too large. Maximum size is 12 MB.");
+    }
+
     const name = file.name.toLowerCase();
     let extractedText = "";
 
-    if (file.type === "application/pdf" || name.endsWith(".pdf")) {
+    if (
+      file.type === "application/pdf" ||
+      name.endsWith(".pdf")
+    ) {
       if (!window.pdfjsLib) {
-        throw new Error("PDF reader could not load.");
+        throw new Error("PDF reader could not load. Refresh the page and try again.");
       }
 
       pdfjsLib.GlobalWorkerOptions.workerSrc =
         "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
       const buffer = await file.arrayBuffer();
+
       const pdf = await pdfjsLib.getDocument({
         data: buffer
       }).promise;
 
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i);
-        const data = await page.getTextContent();
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+        const page = await pdf.getPage(pageNumber);
+        const pageData = await page.getTextContent();
 
-        extractedText += data.items
+        extractedText += pageData.items
           .map(item => item.str)
           .join(" ") + "\n";
       }
@@ -409,10 +590,11 @@ $("fileInput").addEventListener("change", async e => {
       name.endsWith(".docx")
     ) {
       if (!window.mammoth) {
-        throw new Error("DOCX reader could not load.");
+        throw new Error("DOCX reader could not load. Refresh the page and try again.");
       }
 
       const buffer = await file.arrayBuffer();
+
       const result = await mammoth.extractRawText({
         arrayBuffer: buffer
       });
@@ -422,14 +604,18 @@ $("fileInput").addEventListener("change", async e => {
     } else if (file.type.startsWith("image/")) {
       const dataUrl = await readFileAsDataURL(file);
 
+      if (dataUrl.length > 5600000) {
+        throw new Error("Image is too large. Please choose a smaller image.");
+      }
+
       attachment = {
         name: file.name,
         type: "image",
         data: dataUrl
       };
 
-      showAttachment(file.name);
-      e.target.value = "";
+      showAttachment(file.name, "image");
+      event.target.value = "";
       return;
 
     } else {
@@ -437,7 +623,7 @@ $("fileInput").addEventListener("change", async e => {
     }
 
     if (!extractedText.trim()) {
-      throw new Error("No readable text found in this file.");
+      throw new Error("No readable text found. This may be a scanned PDF.");
     }
 
     attachment = {
@@ -446,13 +632,15 @@ $("fileInput").addEventListener("change", async e => {
       text: extractedText.slice(0, 30000)
     };
 
-    showAttachment(file.name);
+    showAttachment(file.name, "document");
 
   } catch (error) {
+    console.error("Attachment error:", error);
     alert("File error: " + error.message);
-  }
 
-  e.target.value = "";
+  } finally {
+    event.target.value = "";
+  }
 });
 
 function readFileAsDataURL(file) {
@@ -460,27 +648,31 @@ function readFileAsDataURL(file) {
     const reader = new FileReader();
 
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error("Could not read file."));
+    reader.onerror = () => reject(
+      new Error("Could not read the selected file.")
+    );
 
     reader.readAsDataURL(file);
   });
 }
 
-function showAttachment(name) {
+function showAttachment(name, type) {
   const preview = $("attachmentPreview");
+  if (!preview) return;
+
   preview.innerHTML = "";
 
   const tag = document.createElement("div");
-  tag.style.cssText =
-    "padding:8px 12px;border:1px solid #34435c;border-radius:9px;font-size:12px;color:#dce7ff;";
+  tag.className = "attachment-chip";
 
   const label = document.createElement("span");
-  label.textContent = "📎 " + name + " ";
+  label.textContent =
+    (type === "image" ? "🖼 " : "📎 ") + name;
 
   const remove = document.createElement("button");
+  remove.type = "button";
   remove.textContent = "×";
-  remove.style.cssText =
-    "border:0;background:transparent;color:#fff;font-size:17px;margin-left:8px;";
+  remove.setAttribute("aria-label", "Remove attachment");
   remove.addEventListener("click", clearAttachment);
 
   tag.append(label, remove);
@@ -489,8 +681,14 @@ function showAttachment(name) {
 
 function clearAttachment() {
   attachment = null;
-  $("attachmentPreview").innerHTML = "";
-  $("fileInput").value = "";
+
+  if ($("attachmentPreview")) {
+    $("attachmentPreview").innerHTML = "";
+  }
+
+  if ($("fileInput")) {
+    $("fileInput").value = "";
+  }
 }
 
 /* =========================================
@@ -510,40 +708,51 @@ async function sendMessage() {
     return;
   }
 
+  const currentAttachment = attachment
+    ? { ...attachment }
+    : null;
+
   let messageText = userText;
 
-  if (attachment?.type === "document") {
+  if (currentAttachment?.type === "document") {
     messageText +=
-      "\n\nAttached document: " + attachment.name +
-      "\n\nDocument content:\n" + attachment.text;
+      "\n\nAttached document: " + currentAttachment.name +
+      "\n\nDocument content:\n" + currentAttachment.text;
   }
 
-  if (attachment?.type === "image") {
+  if (currentAttachment?.type === "image") {
     messageText +=
-      "\n\nImage attached: " + attachment.name +
-      "\nImage data is attached separately.";
+      "\n\nImage attached: " + currentAttachment.name +
+      "\nPlease analyze the attached image.";
   }
 
-  const imageAttachment =
-    attachment?.type === "image" ? attachment : null;
+  const fileInfo = currentAttachment
+    ? {
+        name: currentAttachment.name,
+        type: currentAttachment.type
+      }
+    : null;
 
   input.value = "";
-  welcome.style.display = "none";
+  input.style.height = "auto";
+
+  if (welcome) welcome.style.display = "none";
 
   const current = ensureChat();
 
-  addMessage("user", userText || (
-    attachment ? "Please analyze this attachment: " + attachment.name : ""
-  ));
+  addMessage(
+    "user",
+    userText || "Please analyze this attachment: " + currentAttachment.name,
+    fileInfo
+  );
 
   const conversation = current.messages
     .slice(-20)
-    .map(m => ({
-      role: m.role,
-      content: m.content
+    .map(message => ({
+      role: message.role,
+      content: message.content
     }));
 
-  // Include the current attachment text in the request.
   if (conversation.length) {
     conversation[conversation.length - 1].content = messageText;
   }
@@ -552,7 +761,7 @@ async function sendMessage() {
 
   busy = true;
   sendBtn.disabled = true;
-  $("status").textContent = "Thinking...";
+  updateStatus("Thinking...");
 
   const typing = document.createElement("div");
   typing.className = "message assistant";
@@ -566,11 +775,19 @@ async function sendMessage() {
       memory
     };
 
-    if (imageAttachment) {
+    if (currentAttachment?.type === "image") {
+      const parts = currentAttachment.data.split(",");
+
+      if (parts.length !== 2) {
+        throw new Error("Invalid image data. Please attach the image again.");
+      }
+
       payload.attachment = {
         kind: "image",
-        mimeType: imageAttachment.data.split(";")[0].split(":")[1],
-        data: imageAttachment.data.split(",")[1]
+        mimeType: currentAttachment.data
+          .split(";")[0]
+          .split(":")[1],
+        data: parts[1]
       };
     }
 
@@ -583,13 +800,21 @@ async function sendMessage() {
       body: JSON.stringify(payload)
     });
 
-    const data = await response.json();
+    let data;
 
-    if (!response.ok) {
-      throw new Error(data.error || "Server request failed.");
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error("Invalid server response. Please check your deployment.");
     }
 
-    if (!data.reply) {
+    if (!response.ok) {
+      throw new Error(
+        data.error || "Server request failed (" + response.status + ")."
+      );
+    }
+
+    if (!data.reply || typeof data.reply !== "string") {
       throw new Error("The AI server returned an empty response.");
     }
 
@@ -597,50 +822,55 @@ async function sendMessage() {
 
     addMessage("assistant", data.reply);
 
-    if (settings.memory) {
-      saveChats();
-    }
+    speakResponse(data.reply);
 
   } catch (error) {
     typing.remove();
 
+    console.error("Samantha API error:", error);
+
     addMessage(
       "assistant",
       "Connection error: " + error.message +
-      "\nPlease check your deployment and AI configuration."
+      "\nPlease check your internet connection, access code and AI configuration."
     );
 
   } finally {
     clearAttachment();
 
     busy = false;
-    sendBtn.disabled = false;
-    $("status").textContent = "Hybrid AI Assistant";
+
+    if (sendBtn) sendBtn.disabled = false;
+
+    updateStatus("Hybrid AI Assistant");
+
     input.focus();
   }
 }
 
-sendBtn.addEventListener("click", sendMessage);
+sendBtn?.addEventListener("click", sendMessage);
 
-input.addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
+input?.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
     sendMessage();
   }
 });
 
-input.addEventListener("input", () => {
+input?.addEventListener("input", () => {
   input.style.height = "auto";
-  input.style.height = Math.min(input.scrollHeight, 140) + "px";
+  input.style.height =
+    Math.min(input.scrollHeight, 140) + "px";
 });
 
 /* =========================================
    VOICE INPUT
 ========================================= */
 
-$("voiceBtn").addEventListener("click", () => {
+$("voiceBtn")?.addEventListener("click", () => {
   const SpeechRecognition =
-    window.SpeechRecognition || window.webkitSpeechRecognition;
+    window.SpeechRecognition ||
+    window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
     alert("Voice input is not supported in this browser.");
@@ -650,34 +880,74 @@ $("voiceBtn").addEventListener("click", () => {
   if (recognition) {
     recognition.stop();
     recognition = null;
+    updateStatus("Hybrid AI Assistant");
     return;
   }
 
   recognition = new SpeechRecognition();
+
   recognition.lang = "hi-IN";
   recognition.continuous = false;
-  recognition.interimResults = false;
+  recognition.interimResults = true;
+
+  let finalTranscript = "";
 
   recognition.onstart = () => {
-    $("status").textContent = "Listening...";
+    updateStatus("Listening...");
   };
 
   recognition.onresult = event => {
-    const transcript = event.results[0][0].transcript;
-    input.value += (input.value ? " " : "") + transcript;
-    input.dispatchEvent(new Event("input"));
+    let interim = "";
+
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const transcript = event.results[i][0].transcript;
+
+      if (event.results[i].isFinal) {
+        finalTranscript += transcript;
+      } else {
+        interim += transcript;
+      }
+    }
+
+    const combined = [finalTranscript, interim]
+      .filter(Boolean)
+      .join(" ");
+
+    if (combined) {
+      input.value = combined;
+      input.dispatchEvent(new Event("input"));
+    }
   };
 
   recognition.onerror = event => {
-    console.error("Voice error:", event.error);
+    console.warn("Voice input error:", event.error);
+
+    if (event.error !== "no-speech") {
+      updateStatus("Voice input error");
+    }
   };
 
   recognition.onend = () => {
     recognition = null;
-    $("status").textContent = "Hybrid AI Assistant";
+    updateStatus("Hybrid AI Assistant");
   };
 
-  recognition.start();
+  try {
+    recognition.start();
+  } catch (error) {
+    recognition = null;
+    alert("Could not start voice input: " + error.message);
+  }
+});
+
+/* =========================================
+   STOP SPEECH WHEN LEAVING CHAT
+========================================= */
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
 });
 
 /* =========================================
@@ -687,15 +957,20 @@ $("voiceBtn").addEventListener("click", () => {
 let touchStartY = 0;
 
 document.addEventListener("touchstart", event => {
+  if (event.touches.length !== 1) return;
+
   touchStartY = event.changedTouches[0].screenY;
 }, { passive: true });
 
 document.addEventListener("touchend", event => {
+  if (event.changedTouches.length !== 1) return;
+
   const touchEndY = event.changedTouches[0].screenY;
   const distance = touchStartY - touchEndY;
 
   const nearBottom =
-    window.innerHeight - event.changedTouches[0].clientY < 130;
+    window.innerHeight -
+    event.changedTouches[0].clientY < 130;
 
   if (distance > 100 && nearBottom && !busy) {
     createNewChat();
@@ -710,7 +985,7 @@ loadChats();
 
 if (activeChatId) {
   openChat(activeChatId);
-} else {
+} else if (welcome) {
   welcome.style.display = "";
 }
 
@@ -718,10 +993,11 @@ renderHistory();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(error => {
-      console.warn("Service worker registration failed:", error);
-    });
+    navigator.serviceWorker.register("./sw.js")
+      .catch(error => {
+        console.warn("Service worker registration failed:", error);
+      });
   });
 }
 
-console.log("Samantha AI initialized.");
+console.log("Samantha AI upgraded frontend initialized.");
