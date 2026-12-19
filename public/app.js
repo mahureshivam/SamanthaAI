@@ -567,7 +567,7 @@ async function sendMessage() {
     };
 
     if (imageAttachment) {
-      payload.image = {
+      payload.attachment = {
         kind: "image",
         mimeType: imageAttachment.data.split(";")[0].split(":")[1],
         data: imageAttachment.data.split(",")[1]
