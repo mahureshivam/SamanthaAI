@@ -14,23 +14,20 @@
 
   <link rel="stylesheet" href="style.css">
 
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
 </head>
 
 <body>
   <div class="app-shell">
 
-    <!-- HEADER -->
     <header class="topbar">
       <button class="icon-btn menu-trigger" id="menuBtn" aria-label="Open menu">
         <span></span><span></span><span></span>
       </button>
 
       <div class="brand">
-        <div class="brand-orb">
-          <span></span>
-        </div>
+        <div class="brand-orb"><span></span></div>
         <div class="brand-text">
           <strong>SAMANTHA</strong>
           <small>PERSONAL AI</small>
@@ -43,10 +40,8 @@
       </div>
     </header>
 
-    <!-- DRAWER OVERLAY -->
     <div class="drawer-overlay" id="drawerOverlay"></div>
 
-    <!-- SIDE DRAWER -->
     <aside class="side-drawer" id="sideDrawer">
       <div class="drawer-header">
         <div class="drawer-brand">
@@ -89,7 +84,6 @@
         </button>
       </div>
 
-      <!-- HISTORY PANEL -->
       <section class="history-panel" id="historyPanel">
         <div class="history-heading">
           <strong>Recent Conversations</strong>
@@ -117,10 +111,8 @@
       </div>
     </aside>
 
-    <!-- MAIN CONTENT -->
     <main class="main-content">
 
-      <!-- WELCOME SCREEN -->
       <section class="welcome" id="welcome">
 
         <div class="hero-section">
@@ -153,7 +145,6 @@
           </p>
         </div>
 
-        <!-- CAPABILITY CARDS -->
         <section class="capabilities-section">
           <div class="section-heading">
             <div>
@@ -222,17 +213,13 @@
         </div>
       </section>
 
-      <!-- CHAT AREA -->
       <section class="chat-area" id="chat" aria-live="polite"></section>
 
-      <!-- COMPOSER -->
       <section class="composer-section">
         <div class="attachment-preview" id="attachmentPreview"></div>
 
         <div class="composer-box">
-          <button class="composer-tool" id="fileBtn" aria-label="Attach file" title="Attach file">
-            ＋
-          </button>
+          <button class="composer-tool" id="fileBtn" aria-label="Attach file" title="Attach file">＋</button>
 
           <input
             type="file"
@@ -248,9 +235,7 @@
             aria-label="Message Samantha"
           ></textarea>
 
-          <button class="composer-tool voice-tool" id="voiceBtn" aria-label="Voice input" title="Voice input">
-            ♩
-          </button>
+          <button class="composer-tool voice-tool" id="voiceBtn" aria-label="Voice input" title="Voice input">♩</button>
 
           <button class="send-btn" id="sendBtn" aria-label="Send message" title="Send message">
             <span>↑</span>
@@ -266,7 +251,7 @@
   </div>
 
   <!-- SETTINGS DIALOG -->
-  <div class="dialog-backdrop" id="settingsDialog">
+  <dialog class="dialog-backdrop" id="settingsDialog">
     <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="dialog-header">
         <div>
@@ -322,10 +307,10 @@
 
       <button class="dialog-primary-btn" id="saveSettings">Save Settings</button>
     </section>
-  </div>
+  </dialog>
 
   <!-- PERSONAL MEMORY DIALOG -->
-  <div class="dialog-backdrop" id="memoryDialog">
+  <dialog class="dialog-backdrop" id="memoryDialog">
     <section class="dialog-card memory-dialog-card" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
       <div class="dialog-header">
         <div>
@@ -350,10 +335,8 @@
 
       <button class="dialog-primary-btn" id="saveMemory">Save Memory</button>
     </section>
-  </div>
+  </dialog>
 
-  <!-- APP SCRIPT -->
   <script src="app.js"></script>
-
 </body>
 </html>
