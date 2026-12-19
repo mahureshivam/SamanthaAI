@@ -1465,3 +1465,14 @@ button:disabled {
     transition-duration: .01ms !important;
   }
 }
+/* FIX: Prevent closed dialogs from blocking the app */
+
+.dialog-backdrop:not([open]) {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.dialog-backdrop[open] {
+  display: flex;
+  pointer-events: auto;
+}
