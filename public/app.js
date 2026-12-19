@@ -3,7 +3,7 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   Upgraded Frontend Application
+   COMPLETE FRONTEND UPGRADE
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -32,10 +32,10 @@ let activeChatId = null;
 let attachment = null;
 let busy = false;
 let recognition = null;
-let speechEnabled = false;
+let voicesReady = false;
 
 /* =========================================
-   SAFE HELPERS
+   STORAGE HELPERS
 ========================================= */
 
 function loadJSON(key, fallback) {
@@ -43,7 +43,7 @@ function loadJSON(key, fallback) {
     const value = localStorage.getItem(key);
     return value ? JSON.parse(value) : fallback;
   } catch (error) {
-    console.warn("Storage read error:", key, error);
+    console.warn("Storage error:", error);
     return fallback;
   }
 }
@@ -53,8 +53,8 @@ function saveJSON(key, value) {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch (error) {
-    console.error("Storage save error:", error);
-    alert("Storage is full or unavailable. Please export or remove old chats.");
+    console.error(error);
+    alert("Storage full or unavailable.");
     return false;
   }
 }
@@ -74,7 +74,7 @@ function updateStatus(message) {
 }
 
 /* =========================================
-   SETTINGS AND STORAGE
+   SETTINGS
 ========================================= */
 
 let settings = {
@@ -89,6 +89,32 @@ function saveSettingsData() {
   localStorage.setItem("sam_access", settings.accessCode);
   localStorage.setItem("sam_memory", String(settings.memory));
 }
+
+function setToggle(id, value) {
+  const element = $(id);
+  if (!element) return;
+
+  if (element.type === "checkbox") {
+    element.checked = Boolean(value);
+  } else {
+    element.value = String(value);
+  }
+}
+
+function getToggle(id, fallback = false) {
+  const element = $(id);
+  if (!element) return fallback;
+
+  if (element.type === "checkbox") {
+    return element.checked;
+  }
+
+  return element.value === "true";
+}
+
+/* =========================================
+   CHAT STORAGE
+========================================= */
 
 function loadChats() {
   const stored = loadJSON(KEYS.chats, []);
@@ -122,10 +148,6 @@ function loadChats() {
 
   if (!chats.some(item => item.id === activeChatId)) {
     activeChatId = null;
-  }
-
-  if (activeChatId) {
-    localStorage.setItem(KEYS.active, activeChatId);
   }
 }
 
@@ -182,11 +204,10 @@ function ensureChat() {
 
 function updateChatTitle(current, message) {
   if (current.messages.length <= 1) {
-    const cleanTitle = String(message || "")
+    current.title = String(message || "")
       .replace(/\s+/g, " ")
-      .trim();
-
-    current.title = cleanTitle.slice(0, 42) || "New Chat";
+      .trim()
+      .slice(0, 42) || "New Chat";
   }
 }
 
@@ -216,7 +237,6 @@ function addMessage(role, content, fileInfo = null) {
 
   saveChats();
   renderMessage(message);
-
   renderHistory();
 
   return message;
@@ -238,20 +258,13 @@ function renderMessage(message) {
   if (message.attachment) {
     const fileLabel = document.createElement("div");
     fileLabel.className = "message-attachment";
-    fileLabel.textContent =
-      "📎 " + message.attachment.name;
-
+    fileLabel.textContent = "📎 " + message.attachment.name;
     wrapper.appendChild(fileLabel);
   }
 
   if (chat) {
     chat.appendChild(wrapper);
     chat.scrollTop = chat.scrollHeight;
-
-    wrapper.scrollIntoView({
-      block: "nearest",
-      behavior: "smooth"
-    });
   }
 }
 
@@ -259,11 +272,15 @@ function openChat(id) {
   const selected = chats.find(item => item.id === id);
   if (!selected) return;
 
+  if (window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
+
   activeChatId = id;
   localStorage.setItem(KEYS.active, id);
 
-  chat.innerHTML = "";
-  welcome.style.display = "none";
+  if (chat) chat.innerHTML = "";
+  if (welcome) welcome.style.display = "none";
 
   selected.messages.forEach(renderMessage);
 
@@ -272,7 +289,7 @@ function openChat(id) {
 
 function deleteChat(id) {
   if (busy) {
-    alert("Please wait until the current response finishes.");
+    alert("Please wait until the response finishes.");
     return;
   }
 
@@ -312,7 +329,7 @@ function renameChat(id) {
 }
 
 /* =========================================
-   CHAT HISTORY
+   HISTORY
 ========================================= */
 
 function renderHistory(filter = "") {
@@ -324,10 +341,9 @@ function renderHistory(filter = "") {
   const search = filter.toLowerCase().trim();
 
   const filtered = [...chats]
-    .filter(item => {
-      const title = (item.title || "").toLowerCase();
-      return title.includes(search);
-    })
+    .filter(item =>
+      (item.title || "").toLowerCase().includes(search)
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   if (!filtered.length) {
@@ -344,22 +360,23 @@ function renderHistory(filter = "") {
     row.className = "history-row";
 
     const open = document.createElement("button");
+    open.type = "button";
     open.className = "drawer-item history-open";
     open.textContent = "◷ " + (item.title || "New Chat");
     open.addEventListener("click", () => openChat(item.id));
 
     const rename = document.createElement("button");
+    rename.type = "button";
     rename.className = "icon-button history-rename";
     rename.textContent = "✎";
-    rename.title = "Rename conversation";
-    rename.setAttribute("aria-label", "Rename conversation");
+    rename.title = "Rename";
     rename.addEventListener("click", () => renameChat(item.id));
 
     const remove = document.createElement("button");
+    remove.type = "button";
     remove.className = "icon-button history-delete";
     remove.textContent = "×";
-    remove.title = "Delete conversation";
-    remove.setAttribute("aria-label", "Delete conversation");
+    remove.title = "Delete";
 
     remove.addEventListener("click", () => {
       if (confirm("Delete this conversation?")) {
@@ -373,12 +390,13 @@ function renderHistory(filter = "") {
 }
 
 /* =========================================
-   SIDE DRAWER
+   DRAWER AND HISTORY PANEL
 ========================================= */
 
 function openDrawer() {
   $("sideDrawer")?.classList.add("open");
   $("drawerOverlay")?.classList.add("open");
+
   renderHistory();
 }
 
@@ -394,12 +412,18 @@ $("drawerOverlay")?.addEventListener("click", closeDrawer);
 $("newChatBtn")?.addEventListener("click", createNewChat);
 
 $("historyBtn")?.addEventListener("click", () => {
-  $("historyPanel")?.scrollIntoView({
-    behavior: "smooth",
-    block: "start"
-  });
+  const panel = $("historyPanel");
+  if (!panel) return;
 
-  renderHistory();
+  panel.classList.toggle("open");
+  panel.classList.toggle("active");
+
+  renderHistory($("historySearch")?.value || "");
+
+  panel.scrollIntoView({
+    behavior: "smooth",
+    block: "nearest"
+  });
 });
 
 $("historySearch")?.addEventListener("input", event => {
@@ -407,43 +431,63 @@ $("historySearch")?.addEventListener("input", event => {
 });
 
 /* =========================================
-   SETTINGS
+   SETTINGS DIALOG
 ========================================= */
 
 function openSettings() {
-  $("provider").value = settings.provider;
-  $("accessCode").value = settings.accessCode;
-  $("memoryToggle").value = String(settings.memory);
-
-  const voiceToggle = $("voiceResponseToggle");
-  if (voiceToggle) {
-    voiceToggle.value = String(settings.voiceResponse);
+  if ($("provider")) {
+    $("provider").value = settings.provider;
   }
 
+  if ($("accessCode")) {
+    $("accessCode").value = settings.accessCode;
+  }
+
+  setToggle("memoryToggle", settings.memory);
+  setToggle("voiceResponseToggle", settings.voiceResponse);
+
   closeDrawer();
-  $("settingsDialog")?.showModal();
+
+  const dialog = $("settingsDialog");
+
+  if (dialog?.showModal) {
+    dialog.showModal();
+  } else {
+    dialog?.classList.add("open");
+  }
 }
 
 $("settingsBtn")?.addEventListener("click", openSettings);
 
 $("closeSettings")?.addEventListener("click", () => {
-  $("settingsDialog")?.close();
+  const dialog = $("settingsDialog");
+
+  if (dialog?.close) dialog.close();
+  else dialog?.classList.remove("open");
 });
 
 $("saveSettings")?.addEventListener("click", () => {
-  settings.provider = $("provider").value;
-  settings.accessCode = $("accessCode").value.trim();
-  settings.memory = $("memoryToggle").value === "true";
-
-  const voiceToggle = $("voiceResponseToggle");
-
-  if (voiceToggle) {
-    settings.voiceResponse = voiceToggle.value === "true";
+  if ($("provider")) {
+    settings.provider = $("provider").value;
   }
+
+  if ($("accessCode")) {
+    settings.accessCode = $("accessCode").value.trim();
+  }
+
+  settings.memory = getToggle("memoryToggle", settings.memory);
+  settings.voiceResponse = getToggle(
+    "voiceResponseToggle",
+    settings.voiceResponse
+  );
 
   saveSettingsData();
 
-  $("settingsDialog")?.close();
+  const dialog = $("settingsDialog");
+
+  if (dialog?.close) dialog.close();
+  else dialog?.classList.remove("open");
+
   alert("Settings saved successfully.");
 });
 
@@ -456,67 +500,110 @@ function getMemory() {
 }
 
 function openMemory() {
-  $("memoryText").value = getMemory();
+  if ($("memoryText")) {
+    $("memoryText").value = getMemory();
+  }
 
   closeDrawer();
-  $("memoryDialog")?.showModal();
+
+  const dialog = $("memoryDialog");
+
+  if (dialog?.showModal) {
+    dialog.showModal();
+  } else {
+    dialog?.classList.add("open");
+  }
 }
 
 $("memoryBtn")?.addEventListener("click", openMemory);
 
 $("closeMemory")?.addEventListener("click", () => {
-  $("memoryDialog")?.close();
+  const dialog = $("memoryDialog");
+
+  if (dialog?.close) dialog.close();
+  else dialog?.classList.remove("open");
 });
 
 $("saveMemory")?.addEventListener("click", () => {
   try {
     localStorage.setItem(
       KEYS.memory,
-      $("memoryText").value.trim()
+      $("memoryText")?.value.trim() || ""
     );
 
-    $("memoryDialog")?.close();
+    const dialog = $("memoryDialog");
+
+    if (dialog?.close) dialog.close();
+    else dialog?.classList.remove("open");
+
     alert("Personal memory saved.");
   } catch (error) {
-    alert("Could not save memory. Device storage may be full.");
+    alert("Could not save memory.");
   }
 });
 
 /* =========================================
-   VOICE RESPONSE
+   HINDI VOICE RESPONSE
 ========================================= */
+
+function loadHindiVoice() {
+  if (!("speechSynthesis" in window)) return null;
+
+  const voices = window.speechSynthesis.getVoices();
+
+  voicesReady = voices.length > 0;
+
+  return voices.find(voice =>
+    voice.lang &&
+    voice.lang.toLowerCase().startsWith("hi")
+  ) || null;
+}
+
+if ("speechSynthesis" in window) {
+  window.speechSynthesis.onvoiceschanged = () => {
+    loadHindiVoice();
+  };
+
+  loadHindiVoice();
+}
 
 function speakResponse(text) {
   if (!settings.voiceResponse) return;
 
   if (!("speechSynthesis" in window)) {
-    console.warn("Speech synthesis is not supported.");
+    alert("Voice output is not supported by this browser.");
     return;
   }
 
+  const cleanText = String(text || "").slice(0, 5000);
+  if (!cleanText.trim()) return;
+
   window.speechSynthesis.cancel();
 
-  const utterance = new SpeechSynthesisUtterance(
-    String(text || "").slice(0, 5000)
-  );
+  const utterance = new SpeechSynthesisUtterance(cleanText);
 
   utterance.lang = "hi-IN";
-  utterance.rate = 1;
+  utterance.rate = 0.95;
   utterance.pitch = 1;
   utterance.volume = 1;
 
-  const voices = window.speechSynthesis.getVoices();
-
-  const hindiVoice = voices.find(voice =>
-    voice.lang.toLowerCase().startsWith("hi")
-  );
+  const hindiVoice = loadHindiVoice();
 
   if (hindiVoice) {
     utterance.voice = hindiVoice;
   }
 
   utterance.onerror = event => {
-    console.warn("Voice response error:", event.error);
+    console.warn("Speech error:", event.error);
+    updateStatus("Voice unavailable");
+  };
+
+  utterance.onstart = () => {
+    updateStatus("Samantha speaking...");
+  };
+
+  utterance.onend = () => {
+    updateStatus("Hybrid AI Assistant");
   };
 
   window.speechSynthesis.speak(utterance);
@@ -540,7 +627,7 @@ document.querySelectorAll(".capability-card").forEach(button => {
 });
 
 /* =========================================
-   FILE ATTACHMENTS
+   ATTACHMENTS
 ========================================= */
 
 $("fileBtn")?.addEventListener("click", () => {
@@ -553,27 +640,22 @@ $("fileInput")?.addEventListener("change", async event => {
 
   try {
     if (file.size > 12 * 1024 * 1024) {
-      throw new Error("File is too large. Maximum size is 12 MB.");
+      throw new Error("Maximum file size is 12 MB.");
     }
 
     const name = file.name.toLowerCase();
     let extractedText = "";
 
-    if (
-      file.type === "application/pdf" ||
-      name.endsWith(".pdf")
-    ) {
+    if (file.type === "application/pdf" || name.endsWith(".pdf")) {
       if (!window.pdfjsLib) {
-        throw new Error("PDF reader could not load. Refresh the page and try again.");
+        throw new Error("PDF reader unavailable. Refresh and retry.");
       }
 
       pdfjsLib.GlobalWorkerOptions.workerSrc =
         "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
-      const buffer = await file.arrayBuffer();
-
       const pdf = await pdfjsLib.getDocument({
-        data: buffer
+        data: await file.arrayBuffer()
       }).promise;
 
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
@@ -590,13 +672,11 @@ $("fileInput")?.addEventListener("change", async event => {
       name.endsWith(".docx")
     ) {
       if (!window.mammoth) {
-        throw new Error("DOCX reader could not load. Refresh the page and try again.");
+        throw new Error("DOCX reader unavailable. Refresh and retry.");
       }
 
-      const buffer = await file.arrayBuffer();
-
       const result = await mammoth.extractRawText({
-        arrayBuffer: buffer
+        arrayBuffer: await file.arrayBuffer()
       });
 
       extractedText = result.value;
@@ -605,7 +685,7 @@ $("fileInput")?.addEventListener("change", async event => {
       const dataUrl = await readFileAsDataURL(file);
 
       if (dataUrl.length > 5600000) {
-        throw new Error("Image is too large. Please choose a smaller image.");
+        throw new Error("Image is too large. Choose a smaller image.");
       }
 
       attachment = {
@@ -615,7 +695,6 @@ $("fileInput")?.addEventListener("change", async event => {
       };
 
       showAttachment(file.name, "image");
-      event.target.value = "";
       return;
 
     } else {
@@ -623,7 +702,7 @@ $("fileInput")?.addEventListener("change", async event => {
     }
 
     if (!extractedText.trim()) {
-      throw new Error("No readable text found. This may be a scanned PDF.");
+      throw new Error("No readable text found in this file.");
     }
 
     attachment = {
@@ -635,7 +714,7 @@ $("fileInput")?.addEventListener("change", async event => {
     showAttachment(file.name, "document");
 
   } catch (error) {
-    console.error("Attachment error:", error);
+    console.error(error);
     alert("File error: " + error.message);
 
   } finally {
@@ -649,7 +728,7 @@ function readFileAsDataURL(file) {
 
     reader.onload = () => resolve(reader.result);
     reader.onerror = () => reject(
-      new Error("Could not read the selected file.")
+      new Error("Could not read the file.")
     );
 
     reader.readAsDataURL(file);
@@ -672,7 +751,6 @@ function showAttachment(name, type) {
   const remove = document.createElement("button");
   remove.type = "button";
   remove.textContent = "×";
-  remove.setAttribute("aria-label", "Remove attachment");
   remove.addEventListener("click", clearAttachment);
 
   tag.append(label, remove);
@@ -696,14 +774,14 @@ function clearAttachment() {
 ========================================= */
 
 async function sendMessage() {
-  if (busy) return;
+  if (busy || !input) return;
 
   const userText = input.value.trim();
 
   if (!userText && !attachment) return;
 
   if (!settings.accessCode) {
-    alert("Please set your Samantha access code in Settings first.");
+    alert("Please set your Samantha access code in Settings.");
     openSettings();
     return;
   }
@@ -760,13 +838,16 @@ async function sendMessage() {
   const memory = settings.memory ? getMemory() : "";
 
   busy = true;
-  sendBtn.disabled = true;
+
+  if (sendBtn) sendBtn.disabled = true;
+
   updateStatus("Thinking...");
 
   const typing = document.createElement("div");
   typing.className = "message assistant";
   typing.textContent = "Samantha is thinking...";
-  chat.appendChild(typing);
+
+  chat?.appendChild(typing);
 
   try {
     const payload = {
@@ -779,7 +860,7 @@ async function sendMessage() {
       const parts = currentAttachment.data.split(",");
 
       if (parts.length !== 2) {
-        throw new Error("Invalid image data. Please attach the image again.");
+        throw new Error("Invalid image data. Attach again.");
       }
 
       payload.attachment = {
@@ -800,13 +881,7 @@ async function sendMessage() {
       body: JSON.stringify(payload)
     });
 
-    let data;
-
-    try {
-      data = await response.json();
-    } catch {
-      throw new Error("Invalid server response. Please check your deployment.");
-    }
+    const data = await response.json();
 
     if (!response.ok) {
       throw new Error(
@@ -815,7 +890,7 @@ async function sendMessage() {
     }
 
     if (!data.reply || typeof data.reply !== "string") {
-      throw new Error("The AI server returned an empty response.");
+      throw new Error("AI returned an empty response.");
     }
 
     typing.remove();
@@ -831,8 +906,7 @@ async function sendMessage() {
 
     addMessage(
       "assistant",
-      "Connection error: " + error.message +
-      "\nPlease check your internet connection, access code and AI configuration."
+      "Connection error: " + error.message
     );
 
   } finally {
@@ -879,8 +953,6 @@ $("voiceBtn")?.addEventListener("click", () => {
 
   if (recognition) {
     recognition.stop();
-    recognition = null;
-    updateStatus("Hybrid AI Assistant");
     return;
   }
 
@@ -921,10 +993,7 @@ $("voiceBtn")?.addEventListener("click", () => {
 
   recognition.onerror = event => {
     console.warn("Voice input error:", event.error);
-
-    if (event.error !== "no-speech") {
-      updateStatus("Voice input error");
-    }
+    updateStatus("Voice input error");
   };
 
   recognition.onend = () => {
@@ -941,7 +1010,7 @@ $("voiceBtn")?.addEventListener("click", () => {
 });
 
 /* =========================================
-   STOP SPEECH WHEN LEAVING CHAT
+   STOP SPEECH WHEN PAGE HIDDEN
 ========================================= */
 
 document.addEventListener("visibilitychange", () => {
@@ -995,7 +1064,7 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js")
       .catch(error => {
-        console.warn("Service worker registration failed:", error);
+        console.warn("Service worker error:", error);
       });
   });
 }
