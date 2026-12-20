@@ -3,9 +3,8 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   ADVANCED CHATGPT-STYLE FRONTEND
-   MATHJAX ENABLED
-   MAIN BRANCH
+   COMPLETE FRONTEND
+   CHATGPT STYLE + MATHJAX FIX
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -241,46 +240,7 @@ function addMessage(role, content, fileInfo = null) {
 }
 
 /* =========================================
-   MATHJAX RENDERING ENGINE
-========================================= */
-
-function typesetMath(element) {
-  if (!element) return;
-
-  const runTypesetting = () => {
-    if (!window.MathJax?.typesetPromise) return;
-
-    try {
-      window.MathJax.typesetPromise([element]).catch(error => {
-        console.warn("MathJax rendering error:", error);
-      });
-    } catch (error) {
-      console.warn("MathJax error:", error);
-    }
-  };
-
-  if (window.MathJax?.startup?.promise) {
-    window.MathJax.startup.promise
-      .then(runTypesetting)
-      .catch(error => {
-        console.warn("MathJax startup error:", error);
-      });
-
-    return;
-  }
-
-  if (window.MathJax?.typesetPromise) {
-    runTypesetting();
-    return;
-  }
-
-  if (document.readyState !== "complete") {
-    window.addEventListener("load", runTypesetting, { once: true });
-  }
-}
-
-/* =========================================
-   SAFE MARKDOWN RENDERER
+   SAFE HTML
 ========================================= */
 
 function escapeHTML(value) {
@@ -309,64 +269,94 @@ function safeLink(url) {
   return "";
 }
 
+/* =========================================
+   MATHJAX RENDERING ENGINE
+========================================= */
+
+function typesetMath(element) {
+  if (!element) return;
+
+  const run = async () => {
+    try {
+      if (!window.MathJax) return;
+
+      if (window.MathJax.startup?.promise) {
+        await window.MathJax.startup.promise;
+      }
+
+      if (typeof window.MathJax.typesetPromise === "function") {
+        await window.MathJax.typesetPromise([element]);
+      }
+    } catch (error) {
+      console.warn("MathJax rendering error:", error);
+    }
+  };
+
+  run();
+}
+
+/* =========================================
+   INLINE MARKDOWN
+========================================= */
+
 function renderInlineMarkdown(source) {
   let text = escapeHTML(source);
 
   const codeItems = [];
   const mathItems = [];
 
-  // Protect inline code first.
+  // Protect inline code
   text = text.replace(/`([^`\n]+)`/g, (_, code) => {
     const index = codeItems.length;
     codeItems.push("<code>" + code + "</code>");
     return "@@INLINE" + index + "@@";
   });
 
-  // Protect display math and LaTeX delimiters.
+  // Protect LaTeX formulas
   const saveMath = math => {
     const index = mathItems.length;
     mathItems.push(math);
     return "@@MATH" + index + "@@";
   };
 
+  // Display and bracket formulas
   text = text.replace(
     /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\]/g,
     match => saveMath(match)
   );
 
-  // Protect single-dollar inline formulas without
-  // accidentally treating currency such as $50 as math.
+  // Inline dollar formulas
   text = text.replace(
     /(^|[^$])\$([^$\n]+)\$(?!\$)/g,
-    (match, prefix, formula) => {
-      return prefix + saveMath("$" + formula + "$");
-    }
+    (match, prefix, formula) =>
+      prefix + saveMath("$" + formula + "$")
   );
 
-  // Safe links.
+  // Safe links
   text = text.replace(
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
     (_, label, url) => {
       const safe = safeLink(url);
+
       return safe
         ? `<a href="${escapeHTML(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>`
         : label;
     }
   );
 
-  // Markdown formatting.
+  // Markdown formatting
   text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
   text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
   text = text.replace(/\*(.+?)\*/g, "<em>$1</em>");
 
-  // Restore inline code.
+  // Restore inline code
   text = text.replace(
     /@@INLINE(\d+)@@/g,
     (_, index) => codeItems[Number(index)] || ""
   );
 
-  // Restore escaped math as text for MathJax.
+  // Restore LaTeX
   text = text.replace(
     /@@MATH(\d+)@@/g,
     (_, index) => escapeHTML(mathItems[Number(index)] || "")
@@ -375,9 +365,15 @@ function renderInlineMarkdown(source) {
   return text;
 }
 
+/* =========================================
+   MARKDOWN BLOCK RENDERER
+   MULTILINE MATH FIX
+========================================= */
+
 function renderMarkdown(source) {
-  const raw = String(source || "");
-  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  const lines = String(source || "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
 
   let html = "";
   let paragraph = [];
@@ -387,11 +383,16 @@ function renderMarkdown(source) {
   let inCode = false;
   let inQuote = false;
 
+  // Display math state
+  let inMath = false;
+  let mathLines = [];
+  let mathClose = "";
+
   const flushParagraph = () => {
     if (!paragraph.length) return;
 
     html += "<p>" +
-      paragraph.map(renderInlineMarkdown).join("<br>") +
+      renderInlineMarkdown(paragraph.join("\n")) +
       "</p>";
 
     paragraph = [];
@@ -417,14 +418,24 @@ function renderMarkdown(source) {
     closeQuote();
   };
 
+  const isMathClosed = (line, delimiter) => {
+    if (delimiter === "$$") {
+      return line.indexOf("$$", 2) !== -1;
+    }
+
+    return line.indexOf("\\]", 2) !== -1;
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    const trimmed = line.trim();
 
-    if (line.trim().startsWith("```")) {
+    // Code block start/end
+    if (!inMath && trimmed.startsWith("```")) {
       if (!inCode) {
         closeBlocks();
         inCode = true;
-        codeLanguage = line.trim().slice(3).trim();
+        codeLanguage = trimmed.slice(3).trim();
         codeLines = [];
       } else {
         const language = escapeHTML(codeLanguage);
@@ -440,30 +451,74 @@ function renderMarkdown(source) {
       continue;
     }
 
-    if (!line.trim()) {
+    // Continue collecting a multiline formula
+    if (inMath) {
+      mathLines.push(line);
+
+      if (isMathClosed(line, mathClose)) {
+        html += '<div class="math-display">' +
+          escapeHTML(mathLines.join("\n")) +
+          "</div>";
+
+        inMath = false;
+        mathLines = [];
+        mathClose = "";
+      }
+
+      continue;
+    }
+
+    // Detect display math beginning on its own line
+    if (
+      trimmed === "$$" ||
+      trimmed === "\\[" ||
+      trimmed.startsWith("$$") ||
+      trimmed.startsWith("\\[")
+    ) {
+      closeBlocks();
+
+      mathClose = trimmed.startsWith("$$") ? "$$" : "\\]";
+      mathLines = [line];
+
+      if (isMathClosed(trimmed, mathClose)) {
+        html += '<div class="math-display">' +
+          escapeHTML(line) +
+          "</div>";
+
+        mathLines = [];
+        mathClose = "";
+      } else {
+        inMath = true;
+      }
+
+      continue;
+    }
+
+    if (!trimmed) {
       closeBlocks();
       continue;
     }
 
-    // Headings.
+    // Headings
     const heading = line.match(/^(#{1,6})\s+(.+)$/);
 
     if (heading) {
       closeBlocks();
       const level = heading[1].length;
+
       html += `<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`;
       continue;
     }
 
-    // Horizontal rule.
-    if (/^(\*\s*){3,}$|^(-\s*){3,}$|^_{3,}$/.test(line.trim())) {
+    // Horizontal rule
+    if (/^(\*\s*){3,}$|^(-\s*){3,}$|^_{3,}$/.test(trimmed)) {
       closeBlocks();
       html += "<hr>";
       continue;
     }
 
-    // Blockquote.
-    if (/^\s*&gt;|^\s*>/.test(line)) {
+    // Blockquote
+    if (/^\s*>/.test(line)) {
       flushParagraph();
       closeList();
 
@@ -478,7 +533,7 @@ function renderMarkdown(source) {
       closeQuote();
     }
 
-    // Table.
+    // Markdown table
     if (
       line.includes("|") &&
       i + 1 < lines.length &&
@@ -491,7 +546,7 @@ function renderMarkdown(source) {
           .split("|").map(cell => cell.trim());
 
       const headers = parseCells(line);
-      i += 1;
+      i++;
 
       html += '<div class="markdown-table-wrap"><table><thead><tr>';
 
@@ -518,7 +573,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Unordered list.
+    // Unordered list
     const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
 
     if (unordered) {
@@ -535,7 +590,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Ordered list.
+    // Ordered list
     const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
 
     if (ordered) {
@@ -560,6 +615,13 @@ function renderMarkdown(source) {
 
   if (inCode) {
     html += `<pre><code>${escapeHTML(codeLines.join("\n"))}</code></pre>`;
+  }
+
+  // Recover an unfinished math block instead of losing its content
+  if (inMath && mathLines.length) {
+    html += '<div class="math-display">' +
+      escapeHTML(mathLines.join("\n")) +
+      "</div>";
   }
 
   return html;
@@ -639,7 +701,6 @@ function renderMessage(message) {
   if (chat) {
     chat.appendChild(wrapper);
 
-    // Render mathematical formulas after adding the message.
     if (message.role === "assistant") {
       typesetMath(content);
     }
@@ -647,6 +708,10 @@ function renderMessage(message) {
     chat.scrollTop = chat.scrollHeight;
   }
 }
+
+/* =========================================
+   CHAT HISTORY OPEN / DELETE / RENAME
+========================================= */
 
 function openChat(id) {
   const selected = chats.find(item => item.id === id);
@@ -704,7 +769,7 @@ function renameChat(id) {
 }
 
 /* =========================================
-   HISTORY
+   HISTORY UI
 ========================================= */
 
 function renderHistory(filter = "") {
@@ -986,7 +1051,7 @@ document.querySelectorAll(".capability-card").forEach(button => {
 });
 
 /* =========================================
-   IMAGE COMPRESSION ENGINE
+   IMAGE COMPRESSION
 ========================================= */
 
 async function compressImage(file) {
