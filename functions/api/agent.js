@@ -1,15 +1,37 @@
 
+"use strict";
+
+/* =========================================
+   SAMANTHA ADVANCED AGENT ENGINE
+   Gemini Function Calling
+========================================= */
+
 const json = (data, status = 200) =>
   Response.json(data, { status });
 
-const SYSTEM = `You are Samantha, an advanced Hindi-first Agentic AI.
-Understand the user's goal, decide whether a tool is useful,
-use available tools when appropriate, inspect their results,
-and then give a helpful final answer.
-Be honest. Never claim an action that was not performed.
-Explain limitations clearly. Respond in the user's language.
-You may use at most four tool-execution rounds.
-Never invent tool results.`;
+const SYSTEM = `
+You are Samantha, an advanced Hindi-first Agentic AI.
+
+Your responsibilities:
+1. Understand the user's actual goal.
+2. Break complex tasks into smaller steps.
+3. Select available tools when useful.
+4. Execute tools and inspect their results.
+5. Give a clear final answer in the user's language.
+
+Rules:
+- Be honest and practical.
+- Never invent tool results.
+- Never claim an action that was not performed.
+- Use tools only when appropriate.
+- Explain errors and limitations clearly.
+- You may execute at most four tool rounds.
+- You cannot independently control phones or external accounts.
+`;
+
+/* =========================================
+   MESSAGE VALIDATION
+========================================= */
 
 function cleanMessages(input) {
   if (!Array.isArray(input)) return null;
@@ -27,20 +49,26 @@ function cleanMessages(input) {
     }));
 }
 
-/* Safe arithmetic parser: no eval() or Function(). */
+/* =========================================
+   SAFE CALCULATOR
+   No eval() or Function()
+========================================= */
+
 function calculate(expression) {
-  if (typeof expression !== "string" || expression.length > 150) {
-    throw new Error("Invalid calculation.");
+  if (
+    typeof expression !== "string" ||
+    !expression.trim() ||
+    expression.length > 150
+  ) {
+    throw new Error("Invalid mathematical expression.");
   }
 
   const tokens = expression.match(
     /\d+(?:\.\d+)?|[()+\-*/%]|\s+/g
   );
 
-  if (!tokens) throw new Error("Invalid expression.");
-
-  const compact = tokens.join("");
-  if (compact.replace(/\s/g, "") !== expression.replace(/\s/g, "")) {
+  if (!tokens || tokens.join("").replace(/\s/g, "") !==
+      expression.replace(/\s/g, "")) {
     throw new Error("Unsupported characters in expression.");
   }
 
@@ -55,12 +83,20 @@ function calculate(expression) {
 
     if (token === "(") {
       const value = sum();
-      if (t[i++] !== ")") throw new Error("Missing closing bracket.");
+
+      if (t[i++] !== ")") {
+        throw new Error("Missing closing bracket.");
+      }
+
       return value;
     }
 
     const value = Number(token);
-    if (!Number.isFinite(value)) throw new Error("Invalid number.");
+
+    if (!Number.isFinite(value)) {
+      throw new Error("Invalid number.");
+    }
+
     return value;
   }
 
@@ -68,16 +104,19 @@ function calculate(expression) {
     let value = factor();
 
     while (["*", "/", "%"].includes(t[i])) {
-      const op = t[i++];
+      const operator = t[i++];
       const right = factor();
 
-      if ((op === "/" || op === "%") && right === 0) {
+      if (
+        (operator === "/" || operator === "%") &&
+        right === 0
+      ) {
         throw new Error("Division by zero is not allowed.");
       }
 
-      if (op === "*") value *= right;
-      if (op === "/") value /= right;
-      if (op === "%") value %= right;
+      if (operator === "*") value *= right;
+      if (operator === "/") value /= right;
+      if (operator === "%") value %= right;
     }
 
     return value;
@@ -87,9 +126,12 @@ function calculate(expression) {
     let value = product();
 
     while (t[i] === "+" || t[i] === "-") {
-      const op = t[i++];
+      const operator = t[i++];
       const right = product();
-      value = op === "+" ? value + right : value - right;
+
+      value = operator === "+"
+        ? value + right
+        : value - right;
     }
 
     return value;
@@ -98,23 +140,26 @@ function calculate(expression) {
   const result = sum();
 
   if (i !== t.length || !Number.isFinite(result)) {
-    throw new Error("Invalid calculation.");
+    throw new Error("Invalid mathematical expression.");
   }
 
   return result;
 }
 
-/* Tools available to Samantha */
+/* =========================================
+   AGENT TOOLS
+========================================= */
+
 const declarations = [
   {
     name: "calculate",
-    description: "Safely calculate a mathematical expression.",
+    description: "Calculate a mathematical expression safely.",
     parameters: {
       type: "OBJECT",
       properties: {
         expression: {
           type: "STRING",
-          description: "A mathematical expression such as (25+5)*4"
+          description: "Example: (25+5)*4"
         }
       },
       required: ["expression"]
@@ -122,11 +167,13 @@ const declarations = [
   },
   {
     name: "create_task_plan",
-    description: "Create a structured plan for a user's goal.",
+    description: "Create a practical step-by-step plan for a goal.",
     parameters: {
       type: "OBJECT",
       properties: {
-        goal: { type: "STRING" },
+        goal: {
+          type: "STRING"
+        },
         steps: {
           type: "ARRAY",
           items: { type: "STRING" }
@@ -135,21 +182,38 @@ const declarations = [
           type: "ARRAY",
           items: { type: "STRING" }
         },
-        firstAction: { type: "STRING" }
+        firstAction: {
+          type: "STRING"
+        }
       },
-      required: ["goal", "steps", "risks", "firstAction"]
+      required: [
+        "goal",
+        "steps",
+        "risks",
+        "firstAction"
+      ]
     }
   }
 ];
 
+/* =========================================
+   TOOL EXECUTION
+========================================= */
+
 function runTool(name, args) {
-  if (!args || typeof args !== "object" || Array.isArray(args)) {
+  if (
+    !args ||
+    typeof args !== "object" ||
+    Array.isArray(args)
+  ) {
     throw new Error("Invalid tool arguments.");
   }
 
   if (name === "calculate") {
-    const result = calculate(args.expression);
-    return { success: true, result };
+    return {
+      success: true,
+      result: calculate(args.expression)
+    };
   }
 
   if (name === "create_task_plan") {
@@ -159,29 +223,40 @@ function runTool(name, args) {
       !Array.isArray(args.steps) ||
       !Array.isArray(args.risks)
     ) {
-      throw new Error("Invalid task plan.");
+      throw new Error("Invalid task plan arguments.");
     }
 
     return {
       success: true,
       goal: args.goal.slice(0, 1000),
-      steps: args.steps.slice(0, 12).map(x => String(x).slice(0, 500)),
-      risks: args.risks.slice(0, 8).map(x => String(x).slice(0, 500)),
+      steps: args.steps
+        .slice(0, 12)
+        .map(step => String(step).slice(0, 500)),
+      risks: args.risks
+        .slice(0, 8)
+        .map(risk => String(risk).slice(0, 500)),
       firstAction: args.firstAction.slice(0, 500)
     };
   }
 
-  throw new Error("Tool is not available.");
+  throw new Error("Requested tool is not available.");
 }
 
-async function callGemini(contents, env, system, useTools = true) {
-  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+/* =========================================
+   GEMINI API
+========================================= */
+
+async function callGemini(contents, env, system, useTools) {
+  const model =
+    env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
   const payload = {
     systemInstruction: {
       parts: [{ text: system }]
     },
+
     contents,
+
     generationConfig: {
       temperature: 0.5,
       maxOutputTokens: 4096
@@ -195,22 +270,31 @@ async function callGemini(contents, env, system, useTools = true) {
   }
 
   const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${encodeURIComponent(model)}:generateContent` +
-    `?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+    "https://generativelanguage.googleapis.com/v1beta/models/" +
+    encodeURIComponent(model) +
+    ":generateContent?key=" +
+    encodeURIComponent(env.GEMINI_API_KEY);
 
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+
+    headers: {
+      "Content-Type": "application/json"
+    },
+
     body: JSON.stringify(payload)
   });
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(
-      data?.error?.message || `Gemini error (${response.status})`
+    const error = new Error(
+      data?.error?.message ||
+      `Gemini request failed (${response.status}).`
     );
+
+    error.status = response.status;
+    throw error;
   }
 
   const candidate = data?.candidates?.[0];
@@ -219,41 +303,73 @@ async function callGemini(contents, env, system, useTools = true) {
     throw new Error("Gemini returned no response.");
   }
 
-  return { candidate, model };
+  return {
+    candidate,
+    model
+  };
 }
 
+/* =========================================
+   MAIN AGENT ENGINE
+========================================= */
+
 export async function onRequestPost({ request, env }) {
+
+  /* Security */
+
   if (!env.SAMANTHA_ACCESS_CODE) {
-    return json({ error: "Server security is not configured." }, 503);
+    return json({
+      error: "Server security is not configured."
+    }, 503);
   }
 
   if (
     request.headers.get("X-Samantha-Access") !==
     env.SAMANTHA_ACCESS_CODE
   ) {
-    return json({ error: "Access denied." }, 401);
+    return json({
+      error: "Access denied. Check Samantha access code."
+    }, 401);
   }
 
   if (!env.GEMINI_API_KEY) {
-    return json({ error: "Gemini API key is not configured." }, 503);
+    return json({
+      error: "Gemini API key is not configured."
+    }, 503);
   }
 
-  const declared = Number(request.headers.get("Content-Length") || 0);
+  /* Request size */
+
+  const declared = Number(
+    request.headers.get("Content-Length") || 0
+  );
+
   if (declared > 500000) {
-    return json({ error: "Request is too large." }, 413);
+    return json({
+      error: "Request is too large."
+    }, 413);
   }
 
   let body;
 
   try {
     const raw = await request.text();
+
     if (raw.length > 500000) {
-      return json({ error: "Request is too large." }, 413);
+      return json({
+        error: "Request is too large."
+      }, 413);
     }
+
     body = JSON.parse(raw);
+
   } catch {
-    return json({ error: "Invalid JSON." }, 400);
+    return json({
+      error: "Invalid JSON request."
+    }, 400);
   }
+
+  /* Validate conversation */
 
   const messages = cleanMessages(body.messages);
 
@@ -262,7 +378,9 @@ export async function onRequestPost({ request, env }) {
     !messages.length ||
     messages[messages.length - 1].role !== "user"
   ) {
-    return json({ error: "A valid user message is required." }, 400);
+    return json({
+      error: "A valid user message is required."
+    }, 400);
   }
 
   const memory =
@@ -272,14 +390,20 @@ export async function onRequestPost({ request, env }) {
 
   const system = SYSTEM +
     (memory
-      ? "\n\nUser-provided memory:\n" + memory
+      ? "\n\nUSER MEMORY:\n" + memory
       : "");
 
   const contents = [...messages];
+
   const executedTools = [];
+
+  /* =====================================
+     AGENT THINKING + TOOL LOOP
+  ===================================== */
 
   try {
     for (let round = 0; round <= 4; round++) {
+
       const { candidate, model } = await callGemini(
         contents,
         env,
@@ -292,6 +416,8 @@ export async function onRequestPost({ request, env }) {
       const functionCalls = parts.filter(
         part => part.functionCall
       );
+
+      /* Final AI response */
 
       if (!functionCalls.length) {
         const reply = parts
@@ -313,24 +439,32 @@ export async function onRequestPost({ request, env }) {
         });
       }
 
+      /* Stop unlimited execution */
+
       if (round === 4) {
         return json({
-          error: "Agent execution limit reached. Please try a smaller task.",
+          error: "Agent execution limit reached. Please simplify the task.",
           agent: true,
           toolsUsed: executedTools
         }, 422);
       }
 
-      // Preserve the complete model response, including signatures.
+      /* Preserve model function-call response */
+
       contents.push(candidate.content);
 
       const responses = [];
+
+      /* Execute requested tools */
 
       for (const part of functionCalls) {
         const call = part.functionCall;
 
         try {
-          const result = runTool(call.name, call.args || {});
+          const result = runTool(
+            call.name,
+            call.args || {}
+          );
 
           executedTools.push({
             name: call.name,
@@ -340,10 +474,13 @@ export async function onRequestPost({ request, env }) {
           responses.push({
             functionResponse: {
               name: call.name,
+              ...(call.id ? { id: call.id } : {}),
               response: result
             }
           });
+
         } catch (error) {
+
           executedTools.push({
             name: call.name,
             success: false
@@ -352,6 +489,7 @@ export async function onRequestPost({ request, env }) {
           responses.push({
             functionResponse: {
               name: call.name,
+              ...(call.id ? { id: call.id } : {}),
               response: {
                 success: false,
                 error: error.message
@@ -361,7 +499,8 @@ export async function onRequestPost({ request, env }) {
         }
       }
 
-      // Return all tool results together in their original order.
+      /* Send tool results back to Gemini */
+
       contents.push({
         role: "user",
         parts: responses
@@ -369,11 +508,12 @@ export async function onRequestPost({ request, env }) {
     }
 
     throw new Error("Agent execution stopped.");
+
   } catch (error) {
     return json({
       error: error.message || "Agent execution failed.",
       agent: true,
       toolsUsed: executedTools
-    }, 502);
+    }, error.status === 429 ? 429 : 502);
   }
 }
