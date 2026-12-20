@@ -953,7 +953,6 @@ fileInput?.addEventListener("change", async event => {
       }
 
       const name = file.name.toLowerCase();
-
       const isImage = file.type.startsWith("image/");
 
       if (isImage) {
@@ -1076,6 +1075,26 @@ Images are attached. Carefully read their visible contents.
 }
 
 /* =========================================
+   SAFE ACCESS CODE HEADER
+========================================= */
+
+function getSafeAccessCode() {
+  const code = String(settings.accessCode || "").trim();
+
+  if (!/^[\x20-\x7E]*$/.test(code)) {
+    throw new Error(
+      "Access code must contain English letters, numbers and standard symbols only."
+    );
+  }
+
+  if (!code) {
+    throw new Error("Samantha access code is missing.");
+  }
+
+  return code;
+}
+
+/* =========================================
    AI CONNECTION
 ========================================= */
 
@@ -1163,7 +1182,6 @@ async function sendMessage() {
   busy = true;
 
   if (sendBtn) sendBtn.disabled = true;
-
   if (fileInput) fileInput.disabled = true;
 
   updateStatus(
@@ -1181,6 +1199,8 @@ async function sendMessage() {
   chat?.appendChild(typing);
 
   try {
+    const accessCode = getSafeAccessCode();
+
     const payload = {
       messages: conversation,
       provider: settings.provider,
@@ -1207,7 +1227,7 @@ async function sendMessage() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Samantha-Access": settings.accessCode
+        "X-Samantha-Access": accessCode
       },
       body: JSON.stringify(payload)
     });
@@ -1250,7 +1270,6 @@ async function sendMessage() {
     busy = false;
 
     if (sendBtn) sendBtn.disabled = false;
-
     if (fileInput) fileInput.disabled = false;
 
     updateStatus("Hybrid AI Assistant");
