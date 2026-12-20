@@ -3,7 +3,7 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   SMART MULTIMODAL FRONTEND
+   ADVANCED CHATGPT-STYLE FRONTEND
    MAIN BRANCH
 ========================================= */
 
@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = {
 const MAX_IMAGES = 10;
 const MAX_IMAGE_DATA = 5200000;
 const MAX_PDF_PAGES = 10;
+const MAX_DOCUMENT_TEXT = 25000;
 
 let chats = [];
 let activeChatId = null;
@@ -56,7 +57,7 @@ function saveJSON(key, value) {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch (error) {
-    console.error(error);
+    console.error("Storage error:", error);
     alert("Storage full or unavailable.");
     return false;
   }
@@ -222,9 +223,7 @@ function addMessage(role, content, fileInfo = null) {
     time: Date.now()
   };
 
-  if (fileInfo) {
-    message.attachment = fileInfo;
-  }
+  if (fileInfo) message.attachment = fileInfo;
 
   current.messages.push(message);
   current.updatedAt = Date.now();
@@ -240,6 +239,262 @@ function addMessage(role, content, fileInfo = null) {
   return message;
 }
 
+/* =========================================
+   SAFE MARKDOWN RENDERER
+========================================= */
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+function safeLink(url) {
+  try {
+    const parsed = new URL(url);
+
+    if (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "mailto:"
+    ) {
+      return parsed.href;
+    }
+  } catch {}
+
+  return "";
+}
+
+function renderInlineMarkdown(source) {
+  let text = escapeHTML(source);
+
+  const codeItems = [];
+
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    const index = codeItems.length;
+    codeItems.push("<code>" + code + "</code>");
+    return "@@INLINE" + index + "@@";
+  });
+
+  text = text.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
+    (_, label, url) => {
+      const safe = safeLink(url);
+      return safe
+        ? `<a href="${escapeHTML(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+        : label;
+    }
+  );
+
+  text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
+  text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
+  text = text.replace(/\*(.+?)\*/g, "<em>$1</em>");
+
+  text = text.replace(/@@INLINE(\d+)@@/g,
+    (_, index) => codeItems[Number(index)] || "");
+
+  return text;
+}
+
+function renderMarkdown(source) {
+  const raw = String(source || "");
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+
+  let html = "";
+  let paragraph = [];
+  let listType = null;
+  let codeLines = [];
+  let codeLanguage = "";
+  let inCode = false;
+  let inQuote = false;
+
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+
+    html += "<p>" +
+      paragraph.map(renderInlineMarkdown).join("<br>") +
+      "</p>";
+
+    paragraph = [];
+  };
+
+  const closeList = () => {
+    if (listType) {
+      html += `</${listType}>`;
+      listType = null;
+    }
+  };
+
+  const closeQuote = () => {
+    if (inQuote) {
+      html += "</blockquote>";
+      inQuote = false;
+    }
+  };
+
+  const closeBlocks = () => {
+    flushParagraph();
+    closeList();
+    closeQuote();
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    if (line.trim().startsWith("```")) {
+      if (!inCode) {
+        closeBlocks();
+        inCode = true;
+        codeLanguage = line.trim().slice(3).trim();
+        codeLines = [];
+      } else {
+        const language = escapeHTML(codeLanguage);
+        html += `<pre><code class="language-${language}">${escapeHTML(codeLines.join("\n"))}</code></pre>`;
+        inCode = false;
+        codeLanguage = "";
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+
+    if (!line.trim()) {
+      closeBlocks();
+      continue;
+    }
+
+    // Headings
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+
+    if (heading) {
+      closeBlocks();
+      const level = heading[1].length;
+      html += `<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(\*\s*){3,}$|^(-\s*){3,}$|^_{3,}$/.test(line.trim())) {
+      closeBlocks();
+      html += "<hr>";
+      continue;
+    }
+
+    // Blockquote
+    if (/^\s*&gt;|^\s*>/.test(line)) {
+      flushParagraph();
+      closeList();
+
+      if (!inQuote) {
+        html += "<blockquote>";
+        inQuote = true;
+      }
+
+      html += `<p>${renderInlineMarkdown(line.replace(/^\s*>\s?/, ""))}</p>`;
+      continue;
+    } else {
+      closeQuote();
+    }
+
+    // Table
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1])
+    ) {
+      closeBlocks();
+
+      const parseCells = row =>
+        row.trim().replace(/^\|/, "").replace(/\|$/, "")
+          .split("|").map(cell => cell.trim());
+
+      const headers = parseCells(line);
+      i += 1;
+
+      html += '<div class="markdown-table-wrap"><table><thead><tr>';
+
+      headers.forEach(cell => {
+        html += `<th>${renderInlineMarkdown(cell)}</th>`;
+      });
+
+      html += "</tr></thead><tbody>";
+
+      while (i + 1 < lines.length && lines[i + 1].includes("|")) {
+        i++;
+        const cells = parseCells(lines[i]);
+
+        html += "<tr>";
+
+        headers.forEach((_, index) => {
+          html += `<td>${renderInlineMarkdown(cells[index] || "")}</td>`;
+        });
+
+        html += "</tr>";
+      }
+
+      html += "</tbody></table></div>";
+      continue;
+    }
+
+    // Unordered list
+    const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
+
+    if (unordered) {
+      flushParagraph();
+      closeQuote();
+
+      if (listType !== "ul") {
+        closeList();
+        html += "<ul>";
+        listType = "ul";
+      }
+
+      html += `<li>${renderInlineMarkdown(unordered[1])}</li>`;
+      continue;
+    }
+
+    // Ordered list
+    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+
+    if (ordered) {
+      flushParagraph();
+      closeQuote();
+
+      if (listType !== "ol") {
+        closeList();
+        html += "<ol>";
+        listType = "ol";
+      }
+
+      html += `<li>${renderInlineMarkdown(ordered[1])}</li>`;
+      continue;
+    }
+
+    closeList();
+    paragraph.push(line);
+  }
+
+  closeBlocks();
+
+  if (inCode) {
+    html += `<pre><code>${escapeHTML(codeLines.join("\n"))}</code></pre>`;
+  }
+
+  return html;
+}
+
+/* =========================================
+   MESSAGE DISPLAY
+========================================= */
+
 function renderMessage(message) {
   const wrapper = document.createElement("div");
 
@@ -249,7 +504,12 @@ function renderMessage(message) {
 
   const content = document.createElement("div");
   content.className = "message-content";
-  content.textContent = message.content || "";
+
+  if (message.role === "assistant") {
+    content.innerHTML = renderMarkdown(message.content);
+  } else {
+    content.textContent = message.content || "";
+  }
 
   wrapper.appendChild(content);
 
@@ -263,6 +523,43 @@ function renderMessage(message) {
 
     fileLabel.textContent = "📎 " + names;
     wrapper.appendChild(fileLabel);
+  }
+
+  if (message.role === "assistant" && message.content) {
+    const actions = document.createElement("div");
+    actions.className = "message-actions";
+
+    const copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.className = "message-action";
+    copyButton.textContent = "📋 Copy";
+
+    copyButton.addEventListener("click", async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(message.content);
+        } else {
+          const area = document.createElement("textarea");
+          area.value = message.content;
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand("copy");
+          area.remove();
+        }
+
+        copyButton.textContent = "✓ Copied";
+
+        setTimeout(() => {
+          copyButton.textContent = "📋 Copy";
+        }, 1500);
+
+      } catch {
+        copyButton.textContent = "Copy unavailable";
+      }
+    });
+
+    actions.appendChild(copyButton);
+    wrapper.appendChild(actions);
   }
 
   if (chat) {
@@ -284,7 +581,6 @@ function openChat(id) {
   if (welcome) welcome.style.display = "none";
 
   selected.messages.forEach(renderMessage);
-
   closeDrawer();
 }
 
@@ -297,9 +593,7 @@ function deleteChat(id) {
   chats = chats.filter(item => item.id !== id);
   saveChats();
 
-  if (activeChatId === id) {
-    createNewChat();
-  }
+  if (activeChatId === id) createNewChat();
 
   renderHistory();
 }
@@ -466,9 +760,7 @@ $("closeSettings")?.addEventListener("click", () => {
 });
 
 $("saveSettings")?.addEventListener("click", () => {
-  if ($("provider")) {
-    settings.provider = $("provider").value;
-  }
+  if ($("provider")) settings.provider = $("provider").value;
 
   if ($("accessCode")) {
     settings.accessCode = $("accessCode").value.trim();
@@ -583,7 +875,6 @@ function speakResponse(text) {
   utterance.volume = 1;
 
   const hindiVoice = loadHindiVoice();
-
   if (hindiVoice) utterance.voice = hindiVoice;
 
   utterance.onerror = event => {
@@ -591,13 +882,8 @@ function speakResponse(text) {
     updateStatus("Voice unavailable");
   };
 
-  utterance.onstart = () => {
-    updateStatus("Samantha speaking...");
-  };
-
-  utterance.onend = () => {
-    updateStatus("Hybrid AI Assistant");
-  };
+  utterance.onstart = () => updateStatus("Samantha speaking...");
+  utterance.onend = () => updateStatus("Hybrid AI Assistant");
 
   window.speechSynthesis.speak(utterance);
 }
@@ -635,29 +921,23 @@ async function compressImage(file) {
   }
 
   try {
-    let width = bitmap.width;
-    let height = bitmap.height;
-
     const maxDimension = 1600;
+
     const scale = Math.min(
       1,
-      maxDimension / Math.max(width, height)
+      maxDimension / Math.max(bitmap.width, bitmap.height)
     );
 
-    width = Math.max(1, Math.round(width * scale));
-    height = Math.max(1, Math.round(height * scale));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
 
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
 
-    const context = canvas.getContext("2d", {
-      alpha: false
-    });
+    const context = canvas.getContext("2d", { alpha: false });
 
-    if (!context) {
-      throw new Error("Image processor unavailable.");
-    }
+    if (!context) throw new Error("Image processor unavailable.");
 
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, width, height);
@@ -666,18 +946,13 @@ async function compressImage(file) {
     let quality = 0.78;
     let dataUrl = canvas.toDataURL("image/jpeg", quality);
 
-    while (
-      dataUrl.length > MAX_IMAGE_DATA &&
-      quality > 0.40
-    ) {
+    while (dataUrl.length > MAX_IMAGE_DATA && quality > 0.40) {
       quality -= 0.10;
       dataUrl = canvas.toDataURL("image/jpeg", quality);
     }
 
     if (dataUrl.length > MAX_IMAGE_DATA) {
-      throw new Error(
-        "Image is still too large after compression."
-      );
+      throw new Error("Image is still too large after compression.");
     }
 
     return {
@@ -711,11 +986,7 @@ async function readPDF(file) {
 
   let extractedText = "";
   const pageCount = pdf.numPages;
-
-  const pagesToRender = Math.min(
-    pageCount,
-    MAX_PDF_PAGES
-  );
+  const pagesToRender = Math.min(pageCount, MAX_PDF_PAGES);
 
   let pageTextCount = 0;
 
@@ -745,13 +1016,8 @@ async function readPDF(file) {
   if (scanned) {
     updateStatus("Reading scanned PDF pages...");
 
-    for (
-      let pageNumber = 1;
-      pageNumber <= pagesToRender;
-      pageNumber++
-    ) {
+    for (let pageNumber = 1; pageNumber <= pagesToRender; pageNumber++) {
       const page = await pdf.getPage(pageNumber);
-
       const original = page.getViewport({ scale: 1 });
 
       const scale = Math.min(
@@ -779,9 +1045,7 @@ async function readPDF(file) {
       }
 
       if (data.length > MAX_IMAGE_DATA) {
-        throw new Error(
-          "PDF page " + pageNumber + " is too large."
-        );
+        throw new Error("PDF page " + pageNumber + " is too large.");
       }
 
       images.push({
@@ -817,22 +1081,16 @@ async function readPDF(file) {
 async function readDocument(file) {
   const name = file.name.toLowerCase();
 
-  if (
-    file.type === "application/pdf" ||
-    name.endsWith(".pdf")
-  ) {
+  if (file.type === "application/pdf" || name.endsWith(".pdf")) {
     return readPDF(file);
   }
 
   if (
-    file.type ===
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     name.endsWith(".docx")
   ) {
     if (!window.mammoth) {
-      throw new Error(
-        "DOCX reader unavailable. Refresh and retry."
-      );
+      throw new Error("DOCX reader unavailable. Refresh and retry.");
     }
 
     const result = await mammoth.extractRawText({
@@ -858,9 +1116,7 @@ async function readDocument(file) {
     };
   }
 
-  throw new Error(
-    "Unsupported file. Use JPG, PNG, PDF, DOCX or TXT."
-  );
+  throw new Error("Unsupported file. Use JPG, PNG, PDF, DOCX or TXT.");
 }
 
 /* =========================================
@@ -917,7 +1173,6 @@ const fileInput = $("fileInput");
 
 if (fileInput) {
   fileInput.multiple = true;
-
   fileInput.accept =
     "image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.txt,.csv";
 }
@@ -929,7 +1184,6 @@ $("fileBtn")?.addEventListener("click", () => {
 
 fileInput?.addEventListener("change", async event => {
   const files = Array.from(event.target.files || []);
-
   if (!files.length) return;
 
   try {
@@ -938,34 +1192,28 @@ fileInput?.addEventListener("change", async event => {
     ).length;
 
     if (files.length + attachments.length > 15) {
-      throw new Error(
-        "Please select a maximum of 15 attachments."
-      );
+      throw new Error("Please select a maximum of 15 attachments.");
     }
 
     let currentImageCount = imageCount;
 
     for (const file of files) {
       if (file.size > 12 * 1024 * 1024) {
-        throw new Error(
-          file.name + " exceeds the 12 MB file limit."
-        );
+        throw new Error(file.name + " exceeds the 12 MB file limit.");
       }
 
       const name = file.name.toLowerCase();
-      const isImage = file.type.startsWith("image/");
+      const isImage = file.type.startsWith("image/") ||
+        /\.(jpg|jpeg|png|webp)$/i.test(name);
 
       if (isImage) {
         if (currentImageCount >= MAX_IMAGES) {
-          throw new Error(
-            "Maximum 10 image pages are supported per request."
-          );
+          throw new Error("Maximum 10 image pages are supported per request.");
         }
 
         updateStatus("Compressing image...");
 
         const image = await compressImage(file);
-
         attachments.push(image);
         currentImageCount++;
 
@@ -977,19 +1225,11 @@ fileInput?.addEventListener("change", async event => {
 
       const result = await readDocument(file);
 
-      if (
-        !result.text.trim() &&
-        !result.images.length
-      ) {
-        throw new Error(
-          "No readable content found in " + file.name
-        );
+      if (!result.text.trim() && !result.images.length) {
+        throw new Error("No readable content found in " + file.name);
       }
 
-      if (
-        currentImageCount + result.images.length >
-        MAX_IMAGES
-      ) {
+      if (currentImageCount + result.images.length > MAX_IMAGES) {
         throw new Error(
           "Too many scanned PDF pages. Maximum 10 image pages per request."
         );
@@ -999,7 +1239,7 @@ fileInput?.addEventListener("change", async event => {
         attachments.push({
           name: file.name,
           type: "document",
-          text: result.text.slice(0, 25000)
+          text: result.text.slice(0, MAX_DOCUMENT_TEXT)
         });
       }
 
@@ -1015,9 +1255,7 @@ fileInput?.addEventListener("change", async event => {
 
   } catch (error) {
     console.error("Attachment error:", error);
-
     alert("File error: " + error.message);
-
     updateStatus("Hybrid AI Assistant");
 
   } finally {
@@ -1030,17 +1268,10 @@ fileInput?.addEventListener("change", async event => {
 ========================================= */
 
 function buildQuestionPrompt(userText, files) {
-  const hasImages = files.some(
-    item => item.type === "image"
-  );
+  const hasImages = files.some(item => item.type === "image");
+  const hasDocuments = files.some(item => item.type === "document");
 
-  const hasDocuments = files.some(
-    item => item.type === "document"
-  );
-
-  if (!hasImages && !hasDocuments) {
-    return userText;
-  }
+  if (!hasImages && !hasDocuments) return userText;
 
   let prompt = userText || "";
 
@@ -1048,16 +1279,16 @@ function buildQuestionPrompt(userText, files) {
 
 ATTACHMENT ANALYSIS INSTRUCTIONS:
 
-Please carefully inspect all attached content.
+Carefully inspect all attached content.
 
 If this is a question paper:
-- Read the questions in their original order.
+- Read questions in their original order.
 - Preserve question numbers.
-- Answer each readable question.
+- Answer every readable question.
 - Give complete step-by-step solutions where necessary.
 - For MCQs, provide the correct option and explanation.
 - For mathematics, show formulas and calculations.
-- Use clear headings and proper formatting.
+- Use clear headings, lists and proper formatting.
 - Do not skip readable questions.
 - Mention unclear questions instead of guessing.
 - If the response is too long, clearly mention the last completed question.
@@ -1066,16 +1297,18 @@ Answer naturally like an excellent teacher and helpful AI assistant.
 `;
 
   if (hasImages) {
-    prompt += `
-Images are attached. Carefully read their visible contents.
-`;
+    prompt += "\nImages are attached. Carefully read their visible contents.\n";
+  }
+
+  if (hasDocuments) {
+    prompt += "\nDocument text is included above. Analyze its contents carefully.\n";
   }
 
   return prompt;
 }
 
 /* =========================================
-   SAFE ACCESS CODE HEADER
+   SAFE ACCESS CODE
 ========================================= */
 
 function getSafeAccessCode() {
@@ -1106,17 +1339,12 @@ async function sendMessage() {
   if (!userText && !attachments.length) return;
 
   if (!settings.accessCode) {
-    alert(
-      "Please set your Samantha access code in Settings."
-    );
-
+    alert("Please set your Samantha access code in Settings.");
     openSettings();
     return;
   }
 
-  const currentFiles = attachments.map(item => ({
-    ...item
-  }));
+  const currentFiles = attachments.map(item => ({ ...item }));
 
   const imageFiles = currentFiles.filter(
     item => item.type === "image"
@@ -1137,10 +1365,7 @@ async function sendMessage() {
     }
   }
 
-  messageText = buildQuestionPrompt(
-    messageText,
-    currentFiles
-  );
+  messageText = buildQuestionPrompt(messageText, currentFiles);
 
   const fileInfo = currentFiles.map(item => ({
     name: item.name,
@@ -1184,18 +1409,18 @@ async function sendMessage() {
   if (sendBtn) sendBtn.disabled = true;
   if (fileInput) fileInput.disabled = true;
 
-  updateStatus(
-    imageFiles.length
-      ? "Analyzing images..."
-      : "Thinking..."
-  );
+  updateStatus(imageFiles.length ? "Analyzing images..." : "Thinking...");
 
   const typing = document.createElement("div");
   typing.className = "message assistant";
-  typing.textContent = imageFiles.length
+
+  const typingContent = document.createElement("div");
+  typingContent.className = "message-content";
+  typingContent.textContent = imageFiles.length
     ? "Samantha is reading your images..."
     : "Samantha is thinking...";
 
+  typing.appendChild(typingContent);
   chat?.appendChild(typing);
 
   try {
@@ -1232,26 +1457,27 @@ async function sendMessage() {
       body: JSON.stringify(payload)
     });
 
-    const data = await response.json();
+    let data;
+
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error("Server returned an invalid response.");
+    }
 
     if (!response.ok) {
       throw new Error(
-        data.error ||
-        "Server request failed (" + response.status + ")."
+        data.error || "Server request failed (" + response.status + ")."
       );
     }
 
-    if (
-      !data.reply ||
-      typeof data.reply !== "string"
-    ) {
+    if (!data.reply || typeof data.reply !== "string") {
       throw new Error("AI returned an empty response.");
     }
 
     typing.remove();
 
     addMessage("assistant", data.reply);
-
     speakResponse(data.reply);
 
   } catch (error) {
@@ -1281,10 +1507,7 @@ async function sendMessage() {
 sendBtn?.addEventListener("click", sendMessage);
 
 input?.addEventListener("keydown", event => {
-  if (
-    event.key === "Enter" &&
-    !event.shiftKey
-  ) {
+  if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     sendMessage();
   }
@@ -1292,9 +1515,7 @@ input?.addEventListener("keydown", event => {
 
 input?.addEventListener("input", () => {
   input.style.height = "auto";
-
-  input.style.height =
-    Math.min(input.scrollHeight, 140) + "px";
+  input.style.height = Math.min(input.scrollHeight, 140) + "px";
 });
 
 /* =========================================
@@ -1307,9 +1528,7 @@ $("voiceBtn")?.addEventListener("click", () => {
     window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
-    alert(
-      "Voice input is not supported in this browser."
-    );
+    alert("Voice input is not supported in this browser.");
     return;
   }
 
@@ -1326,20 +1545,13 @@ $("voiceBtn")?.addEventListener("click", () => {
 
   let finalTranscript = "";
 
-  recognition.onstart = () => {
-    updateStatus("Listening...");
-  };
+  recognition.onstart = () => updateStatus("Listening...");
 
   recognition.onresult = event => {
     let interim = "";
 
-    for (
-      let i = event.resultIndex;
-      i < event.results.length;
-      i++
-    ) {
-      const transcript =
-        event.results[i][0].transcript;
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const transcript = event.results[i][0].transcript;
 
       if (event.results[i].isFinal) {
         finalTranscript += transcript;
@@ -1348,10 +1560,9 @@ $("voiceBtn")?.addEventListener("click", () => {
       }
     }
 
-    const combined = [
-      finalTranscript,
-      interim
-    ].filter(Boolean).join(" ");
+    const combined = [finalTranscript, interim]
+      .filter(Boolean)
+      .join(" ");
 
     if (combined) {
       input.value = combined;
@@ -1373,11 +1584,7 @@ $("voiceBtn")?.addEventListener("click", () => {
     recognition.start();
   } catch (error) {
     recognition = null;
-
-    alert(
-      "Could not start voice input: " +
-      error.message
-    );
+    alert("Could not start voice input: " + error.message);
   }
 });
 
@@ -1386,10 +1593,7 @@ $("voiceBtn")?.addEventListener("click", () => {
 ========================================= */
 
 document.addEventListener("visibilitychange", () => {
-  if (
-    document.hidden &&
-    window.speechSynthesis
-  ) {
+  if (document.hidden && window.speechSynthesis) {
     window.speechSynthesis.cancel();
   }
 });
@@ -1402,18 +1606,13 @@ let touchStartY = 0;
 
 document.addEventListener("touchstart", event => {
   if (event.touches.length !== 1) return;
-
-  touchStartY =
-    event.changedTouches[0].screenY;
-
+  touchStartY = event.changedTouches[0].screenY;
 }, { passive: true });
 
 document.addEventListener("touchend", event => {
   if (event.changedTouches.length !== 1) return;
 
-  const touchEndY =
-    event.changedTouches[0].screenY;
-
+  const touchEndY = event.changedTouches[0].screenY;
   const distance = touchStartY - touchEndY;
 
   const nearBottom =
@@ -1423,7 +1622,6 @@ document.addEventListener("touchend", event => {
   if (distance > 100 && nearBottom && !busy) {
     createNewChat();
   }
-
 }, { passive: true });
 
 /* =========================================
@@ -1444,14 +1642,11 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js")
       .catch(error => {
-        console.warn(
-          "Service worker error:",
-          error
-        );
+        console.warn("Service worker error:", error);
       });
   });
 }
 
 console.log(
-  "Samantha AI Smart Multimodal Frontend initialized."
+  "Samantha AI Advanced ChatGPT-style Frontend initialized."
 );
