@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#070a13">
   <meta name="description" content="Samantha AI - Your futuristic personal AI assistant">
+  <meta name="color-scheme" content="dark">
   <title>Samantha AI Ultimate</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,6 +22,7 @@
 <body>
   <div class="app-shell">
 
+    <!-- TOP BAR -->
     <header class="topbar">
       <button class="icon-btn menu-trigger" id="menuBtn" aria-label="Open menu">
         <span></span><span></span><span></span>
@@ -40,8 +42,10 @@
       </div>
     </header>
 
+    <!-- DRAWER OVERLAY -->
     <div class="drawer-overlay" id="drawerOverlay"></div>
 
+    <!-- SIDE DRAWER -->
     <aside class="side-drawer" id="sideDrawer">
       <div class="drawer-header">
         <div class="drawer-brand">
@@ -84,6 +88,7 @@
         </button>
       </div>
 
+      <!-- CHAT HISTORY -->
       <section class="history-panel" id="historyPanel">
         <div class="history-heading">
           <strong>Recent Conversations</strong>
@@ -111,8 +116,10 @@
       </div>
     </aside>
 
-    <main class="main-content">
+    <!-- MAIN CONTENT -->
+    <main class="main-content" id="mainContent">
 
+      <!-- WELCOME SCREEN -->
       <section class="welcome" id="welcome">
 
         <div class="hero-section">
@@ -145,6 +152,7 @@
           </p>
         </div>
 
+        <!-- CAPABILITY CARDS -->
         <section class="capabilities-section">
           <div class="section-heading">
             <div>
@@ -213,18 +221,31 @@
         </div>
       </section>
 
-      <section class="chat-area" id="chat" aria-live="polite"></section>
+      <!-- CHAT MESSAGES -->
+      <section
+        class="chat-area"
+        id="chat"
+        aria-live="polite"
+        aria-label="Conversation with Samantha"
+      ></section>
 
+      <!-- MESSAGE COMPOSER -->
       <section class="composer-section">
         <div class="attachment-preview" id="attachmentPreview"></div>
 
         <div class="composer-box">
-          <button class="composer-tool" id="fileBtn" aria-label="Attach file" title="Attach file">＋</button>
+          <button
+            class="composer-tool"
+            id="fileBtn"
+            aria-label="Attach file"
+            title="Attach file"
+          >＋</button>
 
           <input
             type="file"
             id="fileInput"
-            accept="image/*,.pdf,.docx,.txt,.md"
+            accept="image/*,.pdf,.docx,.txt,.md,.csv"
+            multiple
             hidden
           >
 
@@ -235,9 +256,19 @@
             aria-label="Message Samantha"
           ></textarea>
 
-          <button class="composer-tool voice-tool" id="voiceBtn" aria-label="Voice input" title="Voice input">♩</button>
+          <button
+            class="composer-tool voice-tool"
+            id="voiceBtn"
+            aria-label="Voice input"
+            title="Voice input"
+          >♩</button>
 
-          <button class="send-btn" id="sendBtn" aria-label="Send message" title="Send message">
+          <button
+            class="send-btn"
+            id="sendBtn"
+            aria-label="Send message"
+            title="Send message"
+          >
             <span>↑</span>
           </button>
         </div>
@@ -252,13 +283,23 @@
 
   <!-- SETTINGS DIALOG -->
   <dialog class="dialog-backdrop" id="settingsDialog">
-    <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <section
+      class="dialog-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settingsTitle"
+    >
       <div class="dialog-header">
         <div>
           <span class="dialog-eyebrow">PERSONALIZE YOUR EXPERIENCE</span>
           <h2 id="settingsTitle">Settings</h2>
         </div>
-        <button class="icon-btn dialog-close" id="closeSettings" aria-label="Close settings">✕</button>
+
+        <button
+          class="icon-btn dialog-close"
+          id="closeSettings"
+          aria-label="Close settings"
+        >✕</button>
       </div>
 
       <div class="settings-content">
@@ -286,6 +327,7 @@
             <strong>Personal Memory</strong>
             <small>Allow Samantha to use saved memories</small>
           </div>
+
           <label class="toggle-switch">
             <input type="checkbox" id="memoryToggle" checked>
             <span class="toggle-slider"></span>
@@ -297,6 +339,7 @@
             <strong>Voice Response</strong>
             <small>Samantha speaks her replies aloud</small>
           </div>
+
           <label class="toggle-switch">
             <input type="checkbox" id="voiceResponseToggle">
             <span class="toggle-slider"></span>
@@ -305,26 +348,40 @@
 
       </div>
 
-      <button class="dialog-primary-btn" id="saveSettings">Save Settings</button>
+      <button class="dialog-primary-btn" id="saveSettings">
+        Save Settings
+      </button>
     </section>
   </dialog>
 
   <!-- PERSONAL MEMORY DIALOG -->
   <dialog class="dialog-backdrop" id="memoryDialog">
-    <section class="dialog-card memory-dialog-card" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
+    <section
+      class="dialog-card memory-dialog-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="memoryTitle"
+    >
       <div class="dialog-header">
         <div>
           <span class="dialog-eyebrow">YOUR PERSONAL KNOWLEDGE</span>
           <h2 id="memoryTitle">Personal Memory</h2>
         </div>
-        <button class="icon-btn dialog-close" id="closeMemory" aria-label="Close memory">✕</button>
+
+        <button
+          class="icon-btn dialog-close"
+          id="closeMemory"
+          aria-label="Close memory"
+        >✕</button>
       </div>
 
       <p class="dialog-description">
         Save useful information that Samantha can use in future conversations.
       </p>
 
-      <label class="field-label" for="memoryText">Your saved memories</label>
+      <label class="field-label" for="memoryText">
+        Your saved memories
+      </label>
 
       <textarea
         id="memoryText"
@@ -333,10 +390,17 @@
         placeholder="Example: My favourite colour is blue..."
       ></textarea>
 
-      <button class="dialog-primary-btn" id="saveMemory">Save Memory</button>
+      <button class="dialog-primary-btn" id="saveMemory">
+        Save Memory
+      </button>
     </section>
   </dialog>
 
+  <!-- MARKDOWN RENDERING LIBRARIES -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+
+  <!-- MAIN APPLICATION -->
   <script src="app.js"></script>
 </body>
 </html>
