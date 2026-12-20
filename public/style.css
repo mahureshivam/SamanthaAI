@@ -1476,3 +1476,29 @@ button:disabled {
   display: flex;
   pointer-events: auto;
 }
+/* SAMANTHA SETTINGS TEXT VISIBILITY FIX */
+
+.dialog-card {
+  color: #f2f5ff !important;
+}
+
+.dialog-header h2,
+.setting-row strong,
+.field-label {
+  color: #f2f5ff !important;
+}
+
+.setting-row small,
+.dialog-description {
+  color: #aebbd2 !important;
+}
+
+.dialog-card label,
+.dialog-card h2,
+.dialog-card strong {
+  color: #f2f5ff !important;
+}
+
+.settings-input {
+  color: #f2f5ff !important;
+}
