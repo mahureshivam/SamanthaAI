@@ -3,7 +3,8 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   COMPLETE FRONTEND UPGRADE
+   SMART MULTIMODAL FRONTEND
+   MAIN BRANCH
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -27,23 +28,25 @@ const DEFAULT_SETTINGS = {
   voiceResponse: false
 };
 
+const MAX_IMAGES = 10;
+const MAX_IMAGE_DATA = 5200000;
+const MAX_PDF_PAGES = 10;
+
 let chats = [];
 let activeChatId = null;
-let attachment = null;
+let attachments = [];
 let busy = false;
 let recognition = null;
-let voicesReady = false;
 
 /* =========================================
-   STORAGE HELPERS
+   STORAGE
 ========================================= */
 
 function loadJSON(key, fallback) {
   try {
     const value = localStorage.getItem(key);
     return value ? JSON.parse(value) : fallback;
-  } catch (error) {
-    console.warn("Storage error:", error);
+  } catch {
     return fallback;
   }
 }
@@ -160,9 +163,7 @@ function saveChats() {
 ========================================= */
 
 function createNewChat() {
-  if (window.speechSynthesis) {
-    window.speechSynthesis.cancel();
-  }
+  window.speechSynthesis?.cancel();
 
   activeChatId = null;
   localStorage.removeItem(KEYS.active);
@@ -222,10 +223,7 @@ function addMessage(role, content, fileInfo = null) {
   };
 
   if (fileInfo) {
-    message.attachment = {
-      name: fileInfo.name,
-      type: fileInfo.type
-    };
+    message.attachment = fileInfo;
   }
 
   current.messages.push(message);
@@ -258,7 +256,12 @@ function renderMessage(message) {
   if (message.attachment) {
     const fileLabel = document.createElement("div");
     fileLabel.className = "message-attachment";
-    fileLabel.textContent = "📎 " + message.attachment.name;
+
+    const names = Array.isArray(message.attachment)
+      ? message.attachment.map(item => item.name).join(", ")
+      : message.attachment.name;
+
+    fileLabel.textContent = "📎 " + names;
     wrapper.appendChild(fileLabel);
   }
 
@@ -272,9 +275,7 @@ function openChat(id) {
   const selected = chats.find(item => item.id === id);
   if (!selected) return;
 
-  if (window.speechSynthesis) {
-    window.speechSynthesis.cancel();
-  }
+  window.speechSynthesis?.cancel();
 
   activeChatId = id;
   localStorage.setItem(KEYS.active, id);
@@ -304,7 +305,7 @@ function deleteChat(id) {
 }
 
 function renameChat(id) {
-  const item = chats.find(chatItem => chatItem.id === id);
+  const item = chats.find(entry => entry.id === id);
   if (!item) return;
 
   const newTitle = prompt(
@@ -390,13 +391,12 @@ function renderHistory(filter = "") {
 }
 
 /* =========================================
-   DRAWER AND HISTORY PANEL
+   DRAWER
 ========================================= */
 
 function openDrawer() {
   $("sideDrawer")?.classList.add("open");
   $("drawerOverlay")?.classList.add("open");
-
   renderHistory();
 }
 
@@ -408,7 +408,6 @@ function closeDrawer() {
 $("menuBtn")?.addEventListener("click", openDrawer);
 $("closeDrawer")?.addEventListener("click", closeDrawer);
 $("drawerOverlay")?.addEventListener("click", closeDrawer);
-
 $("newChatBtn")?.addEventListener("click", createNewChat);
 
 $("historyBtn")?.addEventListener("click", () => {
@@ -476,6 +475,7 @@ $("saveSettings")?.addEventListener("click", () => {
   }
 
   settings.memory = getToggle("memoryToggle", settings.memory);
+
   settings.voiceResponse = getToggle(
     "voiceResponseToggle",
     settings.voiceResponse
@@ -537,7 +537,7 @@ $("saveMemory")?.addEventListener("click", () => {
     else dialog?.classList.remove("open");
 
     alert("Personal memory saved.");
-  } catch (error) {
+  } catch {
     alert("Could not save memory.");
   }
 });
@@ -551,8 +551,6 @@ function loadHindiVoice() {
 
   const voices = window.speechSynthesis.getVoices();
 
-  voicesReady = voices.length > 0;
-
   return voices.find(voice =>
     voice.lang &&
     voice.lang.toLowerCase().startsWith("hi")
@@ -560,10 +558,7 @@ function loadHindiVoice() {
 }
 
 if ("speechSynthesis" in window) {
-  window.speechSynthesis.onvoiceschanged = () => {
-    loadHindiVoice();
-  };
-
+  window.speechSynthesis.onvoiceschanged = loadHindiVoice;
   loadHindiVoice();
 }
 
@@ -589,9 +584,7 @@ function speakResponse(text) {
 
   const hindiVoice = loadHindiVoice();
 
-  if (hindiVoice) {
-    utterance.voice = hindiVoice;
-  }
+  if (hindiVoice) utterance.voice = hindiVoice;
 
   utterance.onerror = event => {
     console.warn("Speech error:", event.error);
@@ -627,138 +620,285 @@ document.querySelectorAll(".capability-card").forEach(button => {
 });
 
 /* =========================================
-   ATTACHMENTS
+   IMAGE COMPRESSION ENGINE
 ========================================= */
 
-$("fileBtn")?.addEventListener("click", () => {
-  $("fileInput")?.click();
-});
-
-$("fileInput")?.addEventListener("change", async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
+async function compressImage(file) {
+  let bitmap;
 
   try {
-    if (file.size > 12 * 1024 * 1024) {
-      throw new Error("Maximum file size is 12 MB.");
-    }
-
-    const name = file.name.toLowerCase();
-    let extractedText = "";
-
-    if (file.type === "application/pdf" || name.endsWith(".pdf")) {
-      if (!window.pdfjsLib) {
-        throw new Error("PDF reader unavailable. Refresh and retry.");
-      }
-
-      pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-
-      const pdf = await pdfjsLib.getDocument({
-        data: await file.arrayBuffer()
-      }).promise;
-
-      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-        const page = await pdf.getPage(pageNumber);
-        const pageData = await page.getTextContent();
-
-        extractedText += pageData.items
-          .map(item => item.str)
-          .join(" ") + "\n";
-      }
-
-    } else if (
-      file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-      name.endsWith(".docx")
-    ) {
-      if (!window.mammoth) {
-        throw new Error("DOCX reader unavailable. Refresh and retry.");
-      }
-
-      const result = await mammoth.extractRawText({
-        arrayBuffer: await file.arrayBuffer()
-      });
-
-      extractedText = result.value;
-
-    } else if (file.type.startsWith("image/")) {
-      const dataUrl = await readFileAsDataURL(file);
-
-      if (dataUrl.length > 5600000) {
-        throw new Error("Image is too large. Choose a smaller image.");
-      }
-
-      attachment = {
-        name: file.name,
-        type: "image",
-        data: dataUrl
-      };
-
-      showAttachment(file.name, "image");
-      return;
-
-    } else {
-      extractedText = await file.text();
-    }
-
-    if (!extractedText.trim()) {
-      throw new Error("No readable text found in this file.");
-    }
-
-    attachment = {
-      name: file.name,
-      type: "document",
-      text: extractedText.slice(0, 30000)
-    };
-
-    showAttachment(file.name, "document");
-
-  } catch (error) {
-    console.error(error);
-    alert("File error: " + error.message);
-
-  } finally {
-    event.target.value = "";
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error(
+      "This image format cannot be opened. Please use JPG or PNG."
+    );
   }
-});
 
-function readFileAsDataURL(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
+  try {
+    let width = bitmap.width;
+    let height = bitmap.height;
 
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(
-      new Error("Could not read the file.")
+    const maxDimension = 1600;
+    const scale = Math.min(
+      1,
+      maxDimension / Math.max(width, height)
     );
 
-    reader.readAsDataURL(file);
-  });
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext("2d", {
+      alpha: false
+    });
+
+    if (!context) {
+      throw new Error("Image processor unavailable.");
+    }
+
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(bitmap, 0, 0, width, height);
+
+    let quality = 0.78;
+    let dataUrl = canvas.toDataURL("image/jpeg", quality);
+
+    while (
+      dataUrl.length > MAX_IMAGE_DATA &&
+      quality > 0.40
+    ) {
+      quality -= 0.10;
+      dataUrl = canvas.toDataURL("image/jpeg", quality);
+    }
+
+    if (dataUrl.length > MAX_IMAGE_DATA) {
+      throw new Error(
+        "Image is still too large after compression."
+      );
+    }
+
+    return {
+      name: file.name,
+      type: "image",
+      data: dataUrl
+    };
+
+  } finally {
+    bitmap.close?.();
+  }
 }
 
-function showAttachment(name, type) {
+/* =========================================
+   PDF READER
+========================================= */
+
+async function readPDF(file) {
+  if (!window.pdfjsLib) {
+    throw new Error(
+      "PDF reader unavailable. Refresh the app and try again."
+    );
+  }
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  const pdf = await pdfjsLib.getDocument({
+    data: await file.arrayBuffer()
+  }).promise;
+
+  let extractedText = "";
+  const pageCount = pdf.numPages;
+
+  const pagesToRender = Math.min(
+    pageCount,
+    MAX_PDF_PAGES
+  );
+
+  let pageTextCount = 0;
+
+  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+    const page = await pdf.getPage(pageNumber);
+    const pageData = await page.getTextContent();
+
+    const pageText = pageData.items
+      .map(item => item.str || "")
+      .join(" ")
+      .trim();
+
+    if (pageText) {
+      extractedText +=
+        "\n\n--- PDF PAGE " + pageNumber + " ---\n" +
+        pageText;
+
+      pageTextCount += pageText.length;
+    }
+  }
+
+  const scanned =
+    pageTextCount < Math.max(50, pageCount * 30);
+
+  const images = [];
+
+  if (scanned) {
+    updateStatus("Reading scanned PDF pages...");
+
+    for (
+      let pageNumber = 1;
+      pageNumber <= pagesToRender;
+      pageNumber++
+    ) {
+      const page = await pdf.getPage(pageNumber);
+
+      const original = page.getViewport({ scale: 1 });
+
+      const scale = Math.min(
+        1.7,
+        1400 / Math.max(original.width, original.height)
+      );
+
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+
+      const context = canvas.getContext("2d");
+
+      await page.render({
+        canvasContext: context,
+        viewport
+      }).promise;
+
+      let data = canvas.toDataURL("image/jpeg", 0.72);
+
+      if (data.length > MAX_IMAGE_DATA) {
+        data = canvas.toDataURL("image/jpeg", 0.48);
+      }
+
+      if (data.length > MAX_IMAGE_DATA) {
+        throw new Error(
+          "PDF page " + pageNumber + " is too large."
+        );
+      }
+
+      images.push({
+        name: file.name + " - Page " + pageNumber,
+        type: "image",
+        data
+      });
+
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+  }
+
+  if (pageCount > MAX_PDF_PAGES && scanned) {
+    extractedText +=
+      "\n\nOnly the first " + MAX_PDF_PAGES +
+      " scanned pages were converted to images. " +
+      "The PDF contains " + pageCount + " pages.";
+  }
+
+  return {
+    text: extractedText,
+    images,
+    pageCount,
+    scanned
+  };
+}
+
+/* =========================================
+   DOCUMENT READER
+========================================= */
+
+async function readDocument(file) {
+  const name = file.name.toLowerCase();
+
+  if (
+    file.type === "application/pdf" ||
+    name.endsWith(".pdf")
+  ) {
+    return readPDF(file);
+  }
+
+  if (
+    file.type ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    name.endsWith(".docx")
+  ) {
+    if (!window.mammoth) {
+      throw new Error(
+        "DOCX reader unavailable. Refresh and retry."
+      );
+    }
+
+    const result = await mammoth.extractRawText({
+      arrayBuffer: await file.arrayBuffer()
+    });
+
+    return {
+      text: result.value || "",
+      images: [],
+      scanned: false
+    };
+  }
+
+  if (
+    file.type.startsWith("text/") ||
+    name.endsWith(".txt") ||
+    name.endsWith(".csv")
+  ) {
+    return {
+      text: await file.text(),
+      images: [],
+      scanned: false
+    };
+  }
+
+  throw new Error(
+    "Unsupported file. Use JPG, PNG, PDF, DOCX or TXT."
+  );
+}
+
+/* =========================================
+   ATTACHMENT UI
+========================================= */
+
+function showAttachment() {
   const preview = $("attachmentPreview");
   if (!preview) return;
 
   preview.innerHTML = "";
 
-  const tag = document.createElement("div");
-  tag.className = "attachment-chip";
+  attachments.forEach((item, index) => {
+    const tag = document.createElement("div");
+    tag.className = "attachment-chip";
 
-  const label = document.createElement("span");
-  label.textContent =
-    (type === "image" ? "🖼 " : "📎 ") + name;
+    const label = document.createElement("span");
 
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.textContent = "×";
-  remove.addEventListener("click", clearAttachment);
+    label.textContent =
+      (item.type === "image" ? "🖼 " : "📎 ") +
+      item.name;
 
-  tag.append(label, remove);
-  preview.appendChild(tag);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+
+    remove.addEventListener("click", () => {
+      attachments.splice(index, 1);
+      showAttachment();
+    });
+
+    tag.append(label, remove);
+    preview.appendChild(tag);
+  });
 }
 
 function clearAttachment() {
-  attachment = null;
+  attachments = [];
 
   if ($("attachmentPreview")) {
     $("attachmentPreview").innerHTML = "";
@@ -770,6 +910,172 @@ function clearAttachment() {
 }
 
 /* =========================================
+   FILE PICKER
+========================================= */
+
+const fileInput = $("fileInput");
+
+if (fileInput) {
+  fileInput.multiple = true;
+
+  fileInput.accept =
+    "image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.txt,.csv";
+}
+
+$("fileBtn")?.addEventListener("click", () => {
+  if (busy) return;
+  fileInput?.click();
+});
+
+fileInput?.addEventListener("change", async event => {
+  const files = Array.from(event.target.files || []);
+
+  if (!files.length) return;
+
+  try {
+    const imageCount = attachments.filter(
+      item => item.type === "image"
+    ).length;
+
+    if (files.length + attachments.length > 15) {
+      throw new Error(
+        "Please select a maximum of 15 attachments."
+      );
+    }
+
+    let currentImageCount = imageCount;
+
+    for (const file of files) {
+      if (file.size > 12 * 1024 * 1024) {
+        throw new Error(
+          file.name + " exceeds the 12 MB file limit."
+        );
+      }
+
+      const name = file.name.toLowerCase();
+
+      const isImage = file.type.startsWith("image/");
+
+      if (isImage) {
+        if (currentImageCount >= MAX_IMAGES) {
+          throw new Error(
+            "Maximum 10 image pages are supported per request."
+          );
+        }
+
+        updateStatus("Compressing image...");
+
+        const image = await compressImage(file);
+
+        attachments.push(image);
+        currentImageCount++;
+
+        showAttachment();
+        continue;
+      }
+
+      updateStatus("Reading " + file.name + "...");
+
+      const result = await readDocument(file);
+
+      if (
+        !result.text.trim() &&
+        !result.images.length
+      ) {
+        throw new Error(
+          "No readable content found in " + file.name
+        );
+      }
+
+      if (
+        currentImageCount + result.images.length >
+        MAX_IMAGES
+      ) {
+        throw new Error(
+          "Too many scanned PDF pages. Maximum 10 image pages per request."
+        );
+      }
+
+      if (result.text.trim()) {
+        attachments.push({
+          name: file.name,
+          type: "document",
+          text: result.text.slice(0, 25000)
+        });
+      }
+
+      for (const image of result.images) {
+        attachments.push(image);
+        currentImageCount++;
+      }
+
+      showAttachment();
+    }
+
+    updateStatus("Hybrid AI Assistant");
+
+  } catch (error) {
+    console.error("Attachment error:", error);
+
+    alert("File error: " + error.message);
+
+    updateStatus("Hybrid AI Assistant");
+
+  } finally {
+    event.target.value = "";
+  }
+});
+
+/* =========================================
+   QUESTION PAPER PROMPT
+========================================= */
+
+function buildQuestionPrompt(userText, files) {
+  const hasImages = files.some(
+    item => item.type === "image"
+  );
+
+  const hasDocuments = files.some(
+    item => item.type === "document"
+  );
+
+  if (!hasImages && !hasDocuments) {
+    return userText;
+  }
+
+  let prompt = userText || "";
+
+  prompt += `
+
+ATTACHMENT ANALYSIS INSTRUCTIONS:
+
+Please carefully inspect all attached content.
+
+If this is a question paper:
+- Read the questions in their original order.
+- Preserve question numbers.
+- Answer each readable question.
+- Give complete step-by-step solutions where necessary.
+- For MCQs, provide the correct option and explanation.
+- For mathematics, show formulas and calculations.
+- Use clear headings and proper formatting.
+- Do not skip readable questions.
+- Mention unclear questions instead of guessing.
+- If the response is too long, clearly mention the last completed question.
+
+Answer naturally like an excellent teacher and helpful AI assistant.
+`;
+
+  if (hasImages) {
+    prompt += `
+Images are attached. Carefully read their visible contents.
+`;
+  }
+
+  return prompt;
+}
+
+/* =========================================
    AI CONNECTION
 ========================================= */
 
@@ -778,38 +1084,54 @@ async function sendMessage() {
 
   const userText = input.value.trim();
 
-  if (!userText && !attachment) return;
+  if (!userText && !attachments.length) return;
 
   if (!settings.accessCode) {
-    alert("Please set your Samantha access code in Settings.");
+    alert(
+      "Please set your Samantha access code in Settings."
+    );
+
     openSettings();
     return;
   }
 
-  const currentAttachment = attachment
-    ? { ...attachment }
-    : null;
+  const currentFiles = attachments.map(item => ({
+    ...item
+  }));
+
+  const imageFiles = currentFiles.filter(
+    item => item.type === "image"
+  );
+
+  const documentFiles = currentFiles.filter(
+    item => item.type === "document"
+  );
 
   let messageText = userText;
 
-  if (currentAttachment?.type === "document") {
-    messageText +=
-      "\n\nAttached document: " + currentAttachment.name +
-      "\n\nDocument content:\n" + currentAttachment.text;
+  if (documentFiles.length) {
+    for (const document of documentFiles) {
+      messageText +=
+        "\n\nAttached document: " + document.name +
+        "\n\nDocument content:\n" +
+        document.text;
+    }
   }
 
-  if (currentAttachment?.type === "image") {
-    messageText +=
-      "\n\nImage attached: " + currentAttachment.name +
-      "\nPlease analyze the attached image.";
-  }
+  messageText = buildQuestionPrompt(
+    messageText,
+    currentFiles
+  );
 
-  const fileInfo = currentAttachment
-    ? {
-        name: currentAttachment.name,
-        type: currentAttachment.type
-      }
-    : null;
+  const fileInfo = currentFiles.map(item => ({
+    name: item.name,
+    type: item.type
+  }));
+
+  const displayText =
+    userText ||
+    "Please analyze the attached file(s): " +
+    currentFiles.map(item => item.name).join(", ");
 
   input.value = "";
   input.style.height = "auto";
@@ -820,19 +1142,20 @@ async function sendMessage() {
 
   addMessage(
     "user",
-    userText || "Please analyze this attachment: " + currentAttachment.name,
-    fileInfo
+    displayText,
+    fileInfo.length ? fileInfo : null
   );
 
   const conversation = current.messages
-    .slice(-20)
+    .slice(-12)
     .map(message => ({
       role: message.role,
       content: message.content
     }));
 
   if (conversation.length) {
-    conversation[conversation.length - 1].content = messageText;
+    conversation[conversation.length - 1].content =
+      messageText.slice(0, 10000);
   }
 
   const memory = settings.memory ? getMemory() : "";
@@ -841,11 +1164,19 @@ async function sendMessage() {
 
   if (sendBtn) sendBtn.disabled = true;
 
-  updateStatus("Thinking...");
+  if (fileInput) fileInput.disabled = true;
+
+  updateStatus(
+    imageFiles.length
+      ? "Analyzing images..."
+      : "Thinking..."
+  );
 
   const typing = document.createElement("div");
   typing.className = "message assistant";
-  typing.textContent = "Samantha is thinking...";
+  typing.textContent = imageFiles.length
+    ? "Samantha is reading your images..."
+    : "Samantha is thinking...";
 
   chat?.appendChild(typing);
 
@@ -856,20 +1187,20 @@ async function sendMessage() {
       memory
     };
 
-    if (currentAttachment?.type === "image") {
-      const parts = currentAttachment.data.split(",");
+    if (imageFiles.length) {
+      payload.attachments = imageFiles.map(item => {
+        const parts = item.data.split(",");
 
-      if (parts.length !== 2) {
-        throw new Error("Invalid image data. Attach again.");
-      }
+        if (parts.length !== 2) {
+          throw new Error("Invalid image data.");
+        }
 
-      payload.attachment = {
-        kind: "image",
-        mimeType: currentAttachment.data
-          .split(";")[0]
-          .split(":")[1],
-        data: parts[1]
-      };
+        return {
+          kind: "image",
+          mimeType: "image/jpeg",
+          data: parts[1]
+        };
+      });
     }
 
     const response = await fetch("/api/chat", {
@@ -885,11 +1216,15 @@ async function sendMessage() {
 
     if (!response.ok) {
       throw new Error(
-        data.error || "Server request failed (" + response.status + ")."
+        data.error ||
+        "Server request failed (" + response.status + ")."
       );
     }
 
-    if (!data.reply || typeof data.reply !== "string") {
+    if (
+      !data.reply ||
+      typeof data.reply !== "string"
+    ) {
       throw new Error("AI returned an empty response.");
     }
 
@@ -916,6 +1251,8 @@ async function sendMessage() {
 
     if (sendBtn) sendBtn.disabled = false;
 
+    if (fileInput) fileInput.disabled = false;
+
     updateStatus("Hybrid AI Assistant");
 
     input.focus();
@@ -925,7 +1262,10 @@ async function sendMessage() {
 sendBtn?.addEventListener("click", sendMessage);
 
 input?.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey
+  ) {
     event.preventDefault();
     sendMessage();
   }
@@ -933,6 +1273,7 @@ input?.addEventListener("keydown", event => {
 
 input?.addEventListener("input", () => {
   input.style.height = "auto";
+
   input.style.height =
     Math.min(input.scrollHeight, 140) + "px";
 });
@@ -947,7 +1288,9 @@ $("voiceBtn")?.addEventListener("click", () => {
     window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
-    alert("Voice input is not supported in this browser.");
+    alert(
+      "Voice input is not supported in this browser."
+    );
     return;
   }
 
@@ -971,8 +1314,13 @@ $("voiceBtn")?.addEventListener("click", () => {
   recognition.onresult = event => {
     let interim = "";
 
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const transcript = event.results[i][0].transcript;
+    for (
+      let i = event.resultIndex;
+      i < event.results.length;
+      i++
+    ) {
+      const transcript =
+        event.results[i][0].transcript;
 
       if (event.results[i].isFinal) {
         finalTranscript += transcript;
@@ -981,9 +1329,10 @@ $("voiceBtn")?.addEventListener("click", () => {
       }
     }
 
-    const combined = [finalTranscript, interim]
-      .filter(Boolean)
-      .join(" ");
+    const combined = [
+      finalTranscript,
+      interim
+    ].filter(Boolean).join(" ");
 
     if (combined) {
       input.value = combined;
@@ -1005,7 +1354,11 @@ $("voiceBtn")?.addEventListener("click", () => {
     recognition.start();
   } catch (error) {
     recognition = null;
-    alert("Could not start voice input: " + error.message);
+
+    alert(
+      "Could not start voice input: " +
+      error.message
+    );
   }
 });
 
@@ -1014,7 +1367,10 @@ $("voiceBtn")?.addEventListener("click", () => {
 ========================================= */
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && window.speechSynthesis) {
+  if (
+    document.hidden &&
+    window.speechSynthesis
+  ) {
     window.speechSynthesis.cancel();
   }
 });
@@ -1028,13 +1384,17 @@ let touchStartY = 0;
 document.addEventListener("touchstart", event => {
   if (event.touches.length !== 1) return;
 
-  touchStartY = event.changedTouches[0].screenY;
+  touchStartY =
+    event.changedTouches[0].screenY;
+
 }, { passive: true });
 
 document.addEventListener("touchend", event => {
   if (event.changedTouches.length !== 1) return;
 
-  const touchEndY = event.changedTouches[0].screenY;
+  const touchEndY =
+    event.changedTouches[0].screenY;
+
   const distance = touchStartY - touchEndY;
 
   const nearBottom =
@@ -1044,6 +1404,7 @@ document.addEventListener("touchend", event => {
   if (distance > 100 && nearBottom && !busy) {
     createNewChat();
   }
+
 }, { passive: true });
 
 /* =========================================
@@ -1064,9 +1425,14 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js")
       .catch(error => {
-        console.warn("Service worker error:", error);
+        console.warn(
+          "Service worker error:",
+          error
+        );
       });
   });
 }
 
-console.log("Samantha AI upgraded frontend initialized.");
+console.log(
+  "Samantha AI Smart Multimodal Frontend initialized."
+);
