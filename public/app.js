@@ -4,6 +4,7 @@
 /* =========================================
    SAMANTHA AI ULTIMATE
    ADVANCED CHATGPT-STYLE FRONTEND
+   MATHJAX ENABLED
    MAIN BRANCH
 ========================================= */
 
@@ -240,6 +241,45 @@ function addMessage(role, content, fileInfo = null) {
 }
 
 /* =========================================
+   MATHJAX RENDERING ENGINE
+========================================= */
+
+function typesetMath(element) {
+  if (!element) return;
+
+  const runTypesetting = () => {
+    if (!window.MathJax?.typesetPromise) return;
+
+    try {
+      window.MathJax.typesetPromise([element]).catch(error => {
+        console.warn("MathJax rendering error:", error);
+      });
+    } catch (error) {
+      console.warn("MathJax error:", error);
+    }
+  };
+
+  if (window.MathJax?.startup?.promise) {
+    window.MathJax.startup.promise
+      .then(runTypesetting)
+      .catch(error => {
+        console.warn("MathJax startup error:", error);
+      });
+
+    return;
+  }
+
+  if (window.MathJax?.typesetPromise) {
+    runTypesetting();
+    return;
+  }
+
+  if (document.readyState !== "complete") {
+    window.addEventListener("load", runTypesetting, { once: true });
+  }
+}
+
+/* =========================================
    SAFE MARKDOWN RENDERER
 ========================================= */
 
@@ -273,13 +313,37 @@ function renderInlineMarkdown(source) {
   let text = escapeHTML(source);
 
   const codeItems = [];
+  const mathItems = [];
 
+  // Protect inline code first.
   text = text.replace(/`([^`\n]+)`/g, (_, code) => {
     const index = codeItems.length;
     codeItems.push("<code>" + code + "</code>");
     return "@@INLINE" + index + "@@";
   });
 
+  // Protect display math and LaTeX delimiters.
+  const saveMath = math => {
+    const index = mathItems.length;
+    mathItems.push(math);
+    return "@@MATH" + index + "@@";
+  };
+
+  text = text.replace(
+    /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\]/g,
+    match => saveMath(match)
+  );
+
+  // Protect single-dollar inline formulas without
+  // accidentally treating currency such as $50 as math.
+  text = text.replace(
+    /(^|[^$])\$([^$\n]+)\$(?!\$)/g,
+    (match, prefix, formula) => {
+      return prefix + saveMath("$" + formula + "$");
+    }
+  );
+
+  // Safe links.
   text = text.replace(
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
     (_, label, url) => {
@@ -290,13 +354,23 @@ function renderInlineMarkdown(source) {
     }
   );
 
+  // Markdown formatting.
   text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
   text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
   text = text.replace(/\*(.+?)\*/g, "<em>$1</em>");
 
-  text = text.replace(/@@INLINE(\d+)@@/g,
-    (_, index) => codeItems[Number(index)] || "");
+  // Restore inline code.
+  text = text.replace(
+    /@@INLINE(\d+)@@/g,
+    (_, index) => codeItems[Number(index)] || ""
+  );
+
+  // Restore escaped math as text for MathJax.
+  text = text.replace(
+    /@@MATH(\d+)@@/g,
+    (_, index) => escapeHTML(mathItems[Number(index)] || "")
+  );
 
   return text;
 }
@@ -371,7 +445,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Headings
+    // Headings.
     const heading = line.match(/^(#{1,6})\s+(.+)$/);
 
     if (heading) {
@@ -381,14 +455,14 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Horizontal rule
+    // Horizontal rule.
     if (/^(\*\s*){3,}$|^(-\s*){3,}$|^_{3,}$/.test(line.trim())) {
       closeBlocks();
       html += "<hr>";
       continue;
     }
 
-    // Blockquote
+    // Blockquote.
     if (/^\s*&gt;|^\s*>/.test(line)) {
       flushParagraph();
       closeList();
@@ -404,7 +478,7 @@ function renderMarkdown(source) {
       closeQuote();
     }
 
-    // Table
+    // Table.
     if (
       line.includes("|") &&
       i + 1 < lines.length &&
@@ -444,7 +518,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Unordered list
+    // Unordered list.
     const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
 
     if (unordered) {
@@ -461,7 +535,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Ordered list
+    // Ordered list.
     const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
 
     if (ordered) {
@@ -564,6 +638,12 @@ function renderMessage(message) {
 
   if (chat) {
     chat.appendChild(wrapper);
+
+    // Render mathematical formulas after adding the message.
+    if (message.role === "assistant") {
+      typesetMath(content);
+    }
+
     chat.scrollTop = chat.scrollHeight;
   }
 }
@@ -1648,5 +1728,5 @@ if ("serviceWorker" in navigator) {
 }
 
 console.log(
-  "Samantha AI Advanced ChatGPT-style Frontend initialized."
+  "Samantha AI Advanced Frontend with MathJax initialized."
 );
