@@ -3,7 +3,7 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   COMPLETE FRONTEND UPGRADE
+   ADVANCED AGENT INTEGRATION
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -32,10 +32,9 @@ let activeChatId = null;
 let attachment = null;
 let busy = false;
 let recognition = null;
-let voicesReady = false;
 
 /* =========================================
-   STORAGE HELPERS
+   STORAGE
 ========================================= */
 
 function loadJSON(key, fallback) {
@@ -390,13 +389,12 @@ function renderHistory(filter = "") {
 }
 
 /* =========================================
-   DRAWER AND HISTORY PANEL
+   DRAWER
 ========================================= */
 
 function openDrawer() {
   $("sideDrawer")?.classList.add("open");
   $("drawerOverlay")?.classList.add("open");
-
   renderHistory();
 }
 
@@ -408,7 +406,6 @@ function closeDrawer() {
 $("menuBtn")?.addEventListener("click", openDrawer);
 $("closeDrawer")?.addEventListener("click", closeDrawer);
 $("drawerOverlay")?.addEventListener("click", closeDrawer);
-
 $("newChatBtn")?.addEventListener("click", createNewChat);
 
 $("historyBtn")?.addEventListener("click", () => {
@@ -551,8 +548,6 @@ function loadHindiVoice() {
 
   const voices = window.speechSynthesis.getVoices();
 
-  voicesReady = voices.length > 0;
-
   return voices.find(voice =>
     voice.lang &&
     voice.lang.toLowerCase().startsWith("hi")
@@ -560,10 +555,7 @@ function loadHindiVoice() {
 }
 
 if ("speechSynthesis" in window) {
-  window.speechSynthesis.onvoiceschanged = () => {
-    loadHindiVoice();
-  };
-
+  window.speechSynthesis.onvoiceschanged = loadHindiVoice;
   loadHindiVoice();
 }
 
@@ -588,10 +580,7 @@ function speakResponse(text) {
   utterance.volume = 1;
 
   const hindiVoice = loadHindiVoice();
-
-  if (hindiVoice) {
-    utterance.voice = hindiVoice;
-  }
+  if (hindiVoice) utterance.voice = hindiVoice;
 
   utterance.onerror = event => {
     console.warn("Speech error:", event.error);
@@ -770,15 +759,37 @@ function clearAttachment() {
 }
 
 /* =========================================
-   AI CONNECTION
+   AI CONNECTION + AGENT MODE
 ========================================= */
 
 async function sendMessage() {
   if (busy || !input) return;
 
-  const userText = input.value.trim();
+  let userText = input.value.trim();
 
   if (!userText && !attachment) return;
+
+  /*
+    /agent command activates Agent Engine.
+    Example:
+    /agent 25000 ka 18 percent calculate karo
+  */
+
+  const agentMode = /^\/agent(?:\s|$)/i.test(userText);
+
+  if (agentMode) {
+    userText = userText.replace(/^\/agent\s*/i, "").trim();
+
+    if (!userText && !attachment) {
+      alert("Agent Mode ke saath apna task bhi likho.");
+      return;
+    }
+
+    if (attachment?.type === "image") {
+      alert("Image analysis ke liye normal Chat Mode use karo. Agent image support abhi available nahi hai.");
+      return;
+    }
+  }
 
   if (!settings.accessCode) {
     alert("Please set your Samantha access code in Settings.");
@@ -820,7 +831,8 @@ async function sendMessage() {
 
   addMessage(
     "user",
-    userText || "Please analyze this attachment: " + currentAttachment.name,
+    (agentMode ? "/agent " : "") +
+      (userText || "Please analyze this attachment: " + currentAttachment.name),
     fileInfo
   );
 
@@ -828,7 +840,7 @@ async function sendMessage() {
     .slice(-20)
     .map(message => ({
       role: message.role,
-      content: message.content
+      content: message.content.replace(/^\/agent\s*/i, "")
     }));
 
   if (conversation.length) {
@@ -841,11 +853,13 @@ async function sendMessage() {
 
   if (sendBtn) sendBtn.disabled = true;
 
-  updateStatus("Thinking...");
+  updateStatus(agentMode ? "Agent is planning..." : "Thinking...");
 
   const typing = document.createElement("div");
   typing.className = "message assistant";
-  typing.textContent = "Samantha is thinking...";
+  typing.textContent = agentMode
+    ? "Samantha Agent is working..."
+    : "Samantha is thinking...";
 
   chat?.appendChild(typing);
 
@@ -872,12 +886,18 @@ async function sendMessage() {
       };
     }
 
-    const response = await fetch("/api/chat", {
+    const endpoint = agentMode
+      ? "/api/agent"
+      : "/api/chat";
+
+    const response = await fetch(endpoint, {
       method: "POST",
+
       headers: {
         "Content-Type": "application/json",
         "X-Samantha-Access": settings.accessCode
       },
+
       body: JSON.stringify(payload)
     });
 
@@ -885,7 +905,8 @@ async function sendMessage() {
 
     if (!response.ok) {
       throw new Error(
-        data.error || "Server request failed (" + response.status + ")."
+        data.error ||
+        "Server request failed (" + response.status + ")."
       );
     }
 
@@ -895,9 +916,21 @@ async function sendMessage() {
 
     typing.remove();
 
-    addMessage("assistant", data.reply);
+    let finalReply = data.reply;
 
-    speakResponse(data.reply);
+    if (agentMode && data.toolsUsed?.length) {
+      const toolNames = data.toolsUsed
+        .map(tool => tool.name)
+        .filter(Boolean);
+
+      finalReply +=
+        "\n\n⚙️ Agent Tools Used: " +
+        [...new Set(toolNames)].join(", ");
+    }
+
+    addMessage("assistant", finalReply);
+
+    speakResponse(finalReply);
 
   } catch (error) {
     typing.remove();
@@ -1069,4 +1102,4 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-console.log("Samantha AI upgraded frontend initialized.");
+console.log("Samantha AI Advanced Agent Frontend initialized.");
