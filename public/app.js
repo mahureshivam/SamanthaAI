@@ -2,7 +2,7 @@
 "use strict";
 
 /* =========================================================
-   SAMANTHA AI ULTIMATE — VERSION 3.0
+   NEXUS AI — PERSONAL INTELLIGENCE
    Frontend Engine | Hindi First | Hybrid AI
    Compatible with existing Samantha HTML structure
 ========================================================= */
@@ -10,7 +10,7 @@
 (() => {
   /* -------------------- CONFIG -------------------- */
 
-  const VERSION = "3.0.0";
+  const VERSION = "3.1.0";
   const API_URL = "/api/chat";
 
   const LIMITS = {
@@ -45,7 +45,8 @@
     provider: "hybrid",
     accessCode: "",
     saveHistory: true,
-    voiceResponse: false
+    voiceResponse: false,
+    personalMemory: true
   };
 
   const $ = id => document.getElementById(id);
@@ -541,16 +542,48 @@
     typesetMath(chat);
   }
 
-  function addMessageElement(role, content, shouldScroll = true) {
+  function addMessageElement(role, content, shouldScroll = true, imageFiles = []) {
     const wrapper = document.createElement("div");
-
     wrapper.className = `message ${role === "user" ? "user-message" : "assistant-message"}`;
 
     const bubble = document.createElement("div");
     bubble.className = "message-content";
 
     if (role === "user") {
-      bubble.textContent = String(content || "");
+      if (content) {
+        const textNode = document.createElement("div");
+        textNode.className = "user-message-text";
+        textNode.textContent = String(content || "");
+        bubble.appendChild(textNode);
+      }
+      if (imageFiles.length) {
+        const gallery = document.createElement("div");
+        gallery.className = "sent-image-gallery";
+        imageFiles.forEach(file => {
+          try {
+            const image = document.createElement("img");
+            image.src = URL.createObjectURL(file);
+            image.alt = file.name || "Attached image";
+            image.loading = "lazy";
+            image.addEventListener("click", () => {
+              const viewer = document.createElement("div");
+              viewer.className = "image-lightbox";
+              const close = document.createElement("button");
+              close.type = "button";
+              close.setAttribute("aria-label", "Close image");
+              close.textContent = "×";
+              const large = document.createElement("img");
+              large.alt = image.alt;
+              large.src = image.src;
+              viewer.append(close, large);
+              viewer.addEventListener("click", () => viewer.remove());
+              document.body.appendChild(viewer);
+            });
+            gallery.appendChild(image);
+          } catch (_) {}
+        });
+        bubble.appendChild(gallery);
+      }
     } else {
       bubble.innerHTML = renderMarkdown(content);
     }
@@ -689,7 +722,16 @@
       const item = document.createElement("div");
       item.className = "attachment-item";
 
+      if (file.type === "image" && file.file) {
+        const thumb = document.createElement("img");
+        thumb.className = "attachment-thumb";
+        thumb.alt = file.name;
+        thumb.src = URL.createObjectURL(file.file);
+        item.appendChild(thumb);
+      }
+
       const name = document.createElement("span");
+      name.className = "attachment-name";
       name.textContent = `${file.name} (${formatBytes(file.size)})`;
 
       const remove = document.createElement("button");
@@ -1021,7 +1063,7 @@
         body: JSON.stringify({
           provider: settings.provider,
           messages,
-          memory: memory || "",
+          memory: settings.personalMemory === false ? "" : (memory || ""),
           attachments
         }),
         signal: controller.signal
@@ -1091,7 +1133,10 @@
     item.messages.push(userMessage);
     updateChatTitle(item);
 
-    addMessageElement("user", userDisplay);
+    const sentImageFiles = pendingFiles
+      .filter(file => file.type === "image")
+      .map(file => file.file);
+    addMessageElement("user", messageText, true, sentImageFiles);
 
     if (welcome) welcome.style.display = "none";
 
@@ -1113,7 +1158,7 @@
     placeholder.className = "message assistant-message";
     placeholder.innerHTML = `
       <div class="message-content">
-        <span class="sam-thinking">Samantha सोच रही है...</span>
+        <span class="sam-thinking">Nexus सोच रहा है...</span>
       </div>
     `;
 
@@ -1275,7 +1320,7 @@
     if ($("accessCode")) $("accessCode").value = settings.accessCode;
 
     if ($("memoryToggle")) {
-      $("memoryToggle").checked = settings.saveHistory;
+      $("memoryToggle").checked = settings.personalMemory !== false;
     }
 
     if ($("voiceResponseToggle")) {
@@ -1298,7 +1343,7 @@
     }
 
     if ($("memoryToggle")) {
-      settings.saveHistory = $("memoryToggle").checked;
+      settings.personalMemory = $("memoryToggle").checked;
     }
 
     if ($("voiceResponseToggle")) {
@@ -1451,6 +1496,33 @@
     closeDrawer();
   });
 
+  $("newChatDrawerBtn")?.addEventListener("click", () => {
+    if (isGenerating) stopGeneration();
+    createNewChat();
+    closeDrawer();
+  });
+
+  $("openHistoryBtn")?.addEventListener("click", () => {
+    closeDrawer();
+    $("historyPanel")?.classList.add("open");
+    renderHistory();
+  });
+
+  $("closeHistoryBtn")?.addEventListener("click", () => {
+    $("historyPanel")?.classList.remove("open");
+  });
+
+  $("openIntelligenceBtn")?.addEventListener("click", () => {
+    closeDrawer();
+    const dialog = $("intelligenceDialog");
+    if ($("coreProvider")) $("coreProvider").textContent = settings.provider === "hybrid" ? "Hybrid AI" : settings.provider;
+    if ($("coreMemory")) $("coreMemory").textContent = settings.personalMemory === false ? "Disabled" : "Enabled";
+    if ($("coreVoice")) $("coreVoice").textContent = (window.SpeechRecognition || window.webkitSpeechRecognition) ? "Available" : "Unsupported";
+    if ($("coreChats")) $("coreChats").textContent = String(chats.length);
+    if (dialog?.showModal) dialog.showModal();
+  });
+  $("closeIntelligence")?.addEventListener("click", () => $("intelligenceDialog")?.close());
+
   $("menuBtn")?.addEventListener("click", openDrawer);
   $("closeDrawer")?.addEventListener("click", closeDrawer);
   $("drawerOverlay")?.addEventListener("click", closeDrawer);
@@ -1467,6 +1539,8 @@
   $("openSettingsBtn")?.addEventListener("click", openSettings);
 
   $("saveSettingsBtn")?.addEventListener("click", saveSettingsFromUI);
+  $("closeSettings")?.addEventListener("click", () => $("settingsDialog")?.close());
+  $("closeMemoryBtn")?.addEventListener("click", () => $("memoryDialog")?.close());
 
   $("memoryBtn")?.addEventListener("click", openMemory);
   $("openMemoryBtn")?.addEventListener("click", openMemory);
@@ -1583,7 +1657,7 @@
     }
 
     console.info(
-      `Samantha AI Frontend ${VERSION} initialized successfully.`
+      `NEXUS AI Frontend ${VERSION} initialized successfully.`
     );
   }
 
