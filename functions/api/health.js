@@ -2,15 +2,15 @@
 "use strict";
 
 /* =========================================
-   SAMANTHA AI ULTIMATE
+   NEXUS AI
    HEALTH API — VERSION 3.0
 ========================================= */
 
 export async function onRequestGet() {
   return new Response(
     JSON.stringify({
-      app: "Samantha AI Ultimate",
-      version: "3.0.0",
+      app: "NEXUS AI",
+      version: "3.1.0",
       status: "online",
       api: "ready",
       provider: "hybrid",
