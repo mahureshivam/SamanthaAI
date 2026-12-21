@@ -1,58 +1,86 @@
 
-const CACHE_NAME = "samantha-ai-v1";
+"use strict";
+
+const CACHE_NAME = "samantha-ai-v2";
 
 const APP_FILES = [
   "/",
   "/index.html",
   "/style.css",
   "/app.js",
-  "/manifest.webmanifest"
+  "/manifest.webmanifest",
+  "/icon-192.png",
+  "/icon-512.png"
 ];
 
+// Install
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_FILES))
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(APP_FILES))
+      .then(() => self.skipWaiting())
   );
-
-  self.skipWaiting();
 });
 
+// Activate
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
+    caches.keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
       )
-    )
+      .then(() => self.clients.claim())
   );
-
-  self.clients.claim();
 });
 
+// Fetch
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
+  const request = event.request;
 
-  const url = new URL(event.request.url);
+  if (request.method !== "GET") return;
 
+  const url = new URL(request.url);
+
+  // Ignore external requests
   if (url.origin !== self.location.origin) return;
+
+  // Never cache API responses
   if (url.pathname.startsWith("/api/")) return;
 
+  // HTML navigation: Network first
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then((response) => response)
+        .catch(async () => {
+          return await caches.match("/index.html") ||
+            Response.error();
+        })
+    );
+    return;
+  }
+
+  // Static files: Cache first
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) =>
-            cache.put(event.request, copy)
-          );
-        }
-        return response;
+    caches.match(request)
+      .then((cached) => {
+        if (cached) return cached;
+
+        return fetch(request).then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+
+            caches.open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy));
+          }
+
+          return response;
+        });
       })
-      .catch(async () => {
-        const cached = await caches.match(event.request);
-        return cached || caches.match("/index.html");
-      })
+      .catch(() => Response.error())
   );
 });
