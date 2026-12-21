@@ -3,22 +3,16 @@
 <html lang="hi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070a13">
-  <meta name="description" content="Samantha AI - Your futuristic personal AI assistant">
-  <meta name="color-scheme" content="dark">
-  <title>Samantha AI Ultimate</title>
+  <meta name="description" content="Samantha AI - Your Hindi-first intelligent AI assistant">
+  <title>Samantha AI</title>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./favicon.ico">
+  <link rel="stylesheet" href="./style.css">
 
-  <link rel="stylesheet" href="style.css">
-
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
-
-  <!-- MathJax configuration -->
+  <!-- MathJax Configuration: Must load before MathJax -->
   <script>
     window.MathJax = {
       tex: {
@@ -53,392 +47,378 @@
     };
   </script>
 
-  <!-- MathJax 3 -->
-  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+  <script
+    defer
+    id="MathJax-script"
+    src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js">
+  </script>
+
+  <!-- PDF and DOCX support -->
+  <script
+    defer
+    src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js">
+  </script>
+
+  <script
+    defer
+    src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js">
+  </script>
 </head>
 
 <body>
   <div class="app-shell">
 
-    <!-- TOP BAR -->
-    <header class="topbar">
-      <button class="icon-btn menu-trigger" id="menuBtn" aria-label="Open menu">
-        <span></span><span></span><span></span>
-      </button>
+    <!-- Drawer Overlay -->
+    <div id="drawerOverlay" class="drawer-overlay"></div>
 
-      <div class="brand">
-        <div class="brand-orb"><span></span></div>
-        <div class="brand-text">
-          <strong>SAMANTHA</strong>
-          <small>PERSONAL AI</small>
-        </div>
-      </div>
+    <!-- Side Drawer -->
+    <aside id="sideDrawer" class="side-drawer">
 
-      <div class="status" id="status">
-        <span class="online-dot"></span>
-        <span>Online</span>
-      </div>
-    </header>
-
-    <!-- DRAWER OVERLAY -->
-    <div class="drawer-overlay" id="drawerOverlay"></div>
-
-    <!-- SIDE DRAWER -->
-    <aside class="side-drawer" id="sideDrawer">
       <div class="drawer-header">
         <div class="drawer-brand">
-          <div class="brand-orb"><span></span></div>
+          <div class="brand-avatar">S</div>
           <div>
             <strong>Samantha AI</strong>
-            <small>Your intelligent companion</small>
+            <small>Personal AI Assistant</small>
           </div>
         </div>
 
-        <button class="icon-btn" id="closeDrawer" aria-label="Close menu">✕</button>
+        <button id="closeDrawer" class="icon-button" type="button"
+          aria-label="Close menu">×</button>
       </div>
 
-      <button class="drawer-action primary-action" id="newChatBtn">
+      <button id="newChatBtn" class="drawer-new-chat" type="button">
         <span>＋</span>
         <span>New Chat</span>
       </button>
 
       <div class="drawer-section">
-        <div class="drawer-section-heading">
-          <span>YOUR WORKSPACE</span>
-        </div>
+        <div class="drawer-section-title">YOUR SPACE</div>
 
-        <button class="drawer-item" id="historyBtn">
-          <span class="drawer-icon">◷</span>
-          <span>Chat History</span>
-          <span class="drawer-arrow">›</span>
-        </button>
-
-        <button class="drawer-item" id="memoryBtn">
-          <span class="drawer-icon">◈</span>
+        <button id="memoryBtn" class="drawer-item" type="button">
+          <span>◈</span>
           <span>Personal Memory</span>
-          <span class="drawer-arrow">›</span>
         </button>
 
-        <button class="drawer-item" id="settingsBtn">
-          <span class="drawer-icon">⚙</span>
+        <button id="settingsBtn" class="drawer-item" type="button">
+          <span>⚙</span>
           <span>Settings</span>
-          <span class="drawer-arrow">›</span>
         </button>
       </div>
 
-      <!-- CHAT HISTORY -->
-      <section class="history-panel" id="historyPanel">
-        <div class="history-heading">
-          <strong>Recent Conversations</strong>
-        </div>
+      <div class="drawer-section history-section">
+        <div class="drawer-section-title">RECENT CONVERSATIONS</div>
 
-        <div class="history-search-wrap">
-          <span>⌕</span>
-          <input
-            type="search"
-            id="historySearch"
-            placeholder="Search conversations..."
-            autocomplete="off"
-          >
-        </div>
+        <input
+          id="historySearch"
+          class="history-search"
+          type="search"
+          placeholder="Search conversations..."
+          autocomplete="off">
 
-        <div class="history-list" id="historyList"></div>
-      </section>
+        <div id="historyList" class="history-list"></div>
+      </div>
 
       <div class="drawer-footer">
-        <div class="drawer-footer-orb"></div>
-        <div>
-          <strong>Samantha AI Ultimate</strong>
-          <small>Intelligence without limits</small>
-        </div>
+        <span class="online-dot"></span>
+        <span>Hybrid AI Assistant</span>
       </div>
     </aside>
 
-    <!-- MAIN CONTENT -->
-    <main class="main-content" id="mainContent">
+    <!-- Main Application -->
+    <main class="main-content">
 
-      <!-- WELCOME SCREEN -->
-      <section class="welcome" id="welcome">
+      <!-- Top Navigation -->
+      <header class="topbar">
 
-        <div class="hero-section">
-          <div class="hero-orb-container">
-            <div class="hero-orbit orbit-one"></div>
-            <div class="hero-orbit orbit-two"></div>
-            <div class="hero-orbit orbit-three"></div>
+        <div class="topbar-left">
+          <button
+            id="menuBtn"
+            class="icon-button"
+            type="button"
+            aria-label="Open menu">
+            ☰
+          </button>
+        </div>
 
-            <div class="hero-orb">
-              <div class="orb-core">
-                <div class="orb-shine"></div>
-              </div>
+        <div class="topbar-brand">
+          <div class="brand-avatar">S</div>
+
+          <div class="brand-details">
+            <strong>Samantha AI</strong>
+            <div class="topbar-indicator">
+              <span class="online-dot"></span>
+              <span id="status">Hybrid AI Assistant</span>
             </div>
-
-            <div class="orb-particle particle-one"></div>
-            <div class="orb-particle particle-two"></div>
-            <div class="orb-particle particle-three"></div>
           </div>
+        </div>
 
-          <div class="hero-label">
-            <span class="hero-label-dot"></span>
-            YOUR PERSONAL AI COMPANION
-          </div>
+        <div class="topbar-actions">
+          <button
+            id="historyBtn"
+            class="icon-button"
+            type="button"
+            aria-label="Conversation history"
+            title="History">
+            ◷
+          </button>
 
-          <h1>Hello, <span>I'm Samantha.</span></h1>
+          <button
+            class="icon-button"
+            type="button"
+            aria-label="New chat"
+            title="New Chat"
+            onclick="document.getElementById('newChatBtn').click()">
+            ＋
+          </button>
+        </div>
 
-          <p class="hero-description">
-            Your intelligent companion for ideas, creativity,
-            knowledge and everything in between.
+      </header>
+
+      <!-- History Panel -->
+      <section id="historyPanel" class="history-panel">
+        <div class="history-panel-heading">
+          <strong>Conversation History</strong>
+        </div>
+        <div id="historyPanelContent"></div>
+      </section>
+
+      <!-- Welcome Screen -->
+      <section id="welcome" class="welcome-screen">
+
+        <div class="welcome-glow"></div>
+
+        <div class="welcome-avatar">
+          <div class="welcome-avatar-inner">S</div>
+        </div>
+
+        <div class="welcome-heading">
+          <span class="welcome-eyebrow">YOUR PERSONAL AI</span>
+          <h1>Hello, I'm Samantha</h1>
+          <p>
+            आपकी अपनी intelligent AI assistant।
+            आज मैं आपकी किस तरह मदद कर सकती हूँ?
           </p>
         </div>
 
-        <!-- CAPABILITY CARDS -->
-        <section class="capabilities-section">
-          <div class="section-heading">
-            <div>
-              <span class="section-eyebrow">EXPLORE MY ABILITIES</span>
-              <h2>How can I help you?</h2>
-            </div>
-            <span class="section-count">08 CAPABILITIES</span>
-          </div>
+        <div class="capability-grid">
 
-          <div class="capability-grid">
+          <button class="capability-card" type="button"
+            data-prompt="मुझे कोई नया विषय आसान भाषा में समझाओ।">
+            <span class="capability-icon">✧</span>
+            <strong>Explain something</strong>
+            <small>किसी भी विषय को समझें</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Explain anything to me in simple Hindi with examples.">
-              <span class="capability-icon icon-cyan">✧</span>
-              <span class="capability-title">Explain Anything</span>
-              <span class="capability-desc">Learn anything easily</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="मेरी coding में मदद करो।">
+            <span class="capability-icon">⌘</span>
+            <strong>Help in coding</strong>
+            <small>Code और programming</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Help me with coding and programming.">
-              <span class="capability-icon icon-purple">&lt;/&gt;</span>
-              <span class="capability-title">Help Me Code</span>
-              <span class="capability-desc">Build and debug projects</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="मेरे लिए एक creative idea बताओ।">
+            <span class="capability-icon">✦</span>
+            <strong>Creative ideas</strong>
+            <small>कुछ नया बनाएं</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Help me generate creative and unique ideas.">
-              <span class="capability-icon icon-pink">✳</span>
-              <span class="capability-title">Creative Ideas</span>
-              <span class="capability-desc">Imagine something new</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="आज मुझे कुछ नया सिखाओ।">
+            <span class="capability-icon">◎</span>
+            <strong>Learn something</strong>
+            <small>नई चीजें सीखें</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Help me analyze and understand documents.">
-              <span class="capability-icon icon-blue">▤</span>
-              <span class="capability-title">Analyze Documents</span>
-              <span class="capability-desc">PDF and document insights</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="इस गणित के सवाल को step by step हल करो।">
+            <span class="capability-icon">∑</span>
+            <strong>Math solutions</strong>
+            <small>गणित के सवाल हल करें</small>
+          </button>
 
-            <button class="capability-card" data-prompt="I want you to analyze an image.">
-              <span class="capability-icon icon-orange">▧</span>
-              <span class="capability-title">Understand Images</span>
-              <span class="capability-desc">Explore visual information</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="मेरे लिए एक अच्छा study plan बनाओ।">
+            <span class="capability-icon">▤</span>
+            <strong>Study planner</strong>
+            <small>पढ़ाई की योजना बनाएं</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Let's use voice conversation.">
-              <span class="capability-icon icon-green">♫</span>
-              <span class="capability-title">Voice Assistant</span>
-              <span class="capability-desc">Talk naturally with me</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="मुझे किसी विषय पर विस्तार से जानकारी दो।">
+            <span class="capability-icon">⌕</span>
+            <strong>Research</strong>
+            <small>जानकारी और विश्लेषण</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Research this topic and give me useful information.">
-              <span class="capability-icon icon-cyan">⌕</span>
-              <span class="capability-title">Research &amp; Discover</span>
-              <span class="capability-desc">Find knowledge and insights</span>
-            </button>
+          <button class="capability-card" type="button"
+            data-prompt="मेरे लिए कुछ उपयोगी बनाओ।">
+            <span class="capability-icon">✧</span>
+            <strong>Something useful</strong>
+            <small>आपकी रोजमर्रा की मदद</small>
+          </button>
 
-            <button class="capability-card" data-prompt="Help me think, plan and organize my tasks.">
-              <span class="capability-icon icon-purple">◇</span>
-              <span class="capability-title">Think &amp; Plan</span>
-              <span class="capability-desc">Turn plans into action</span>
-            </button>
-
-          </div>
-        </section>
-
-        <div class="welcome-note">
-          <span>✦</span>
-          Ask me anything. Let's create something amazing.
         </div>
       </section>
 
-      <!-- CHAT MESSAGES -->
-      <section
-        class="chat-area"
-        id="chat"
-        aria-live="polite"
-        aria-label="Conversation with Samantha"
-      ></section>
+      <!-- Chat Messages -->
+      <section id="chat" class="chat-area" aria-live="polite"></section>
 
-      <!-- MESSAGE COMPOSER -->
-      <section class="composer-section">
-        <div class="attachment-preview" id="attachmentPreview"></div>
+      <!-- Composer -->
+      <footer class="composer-section">
+
+        <div id="attachmentPreview" class="attachment-preview"></div>
 
         <div class="composer-box">
-          <button
-            class="composer-tool"
-            id="fileBtn"
-            aria-label="Attach file"
-            title="Attach file"
-          >＋</button>
-
-          <input
-            type="file"
-            id="fileInput"
-            accept="image/*,.pdf,.docx,.txt,.md,.csv"
-            multiple
-            hidden
-          >
 
           <textarea
             id="messageInput"
             rows="1"
             placeholder="Message Samantha..."
             aria-label="Message Samantha"
-          ></textarea>
+            autocomplete="off"></textarea>
 
-          <button
-            class="composer-tool voice-tool"
-            id="voiceBtn"
-            aria-label="Voice input"
-            title="Voice input"
-          >♩</button>
+          <div class="composer-toolbar">
 
-          <button
-            class="send-btn"
-            id="sendBtn"
-            aria-label="Send message"
-            title="Send message"
-          >
-            <span>↑</span>
-          </button>
+            <div class="composer-tools">
+
+              <button
+                id="fileBtn"
+                class="composer-tool"
+                type="button"
+                title="Attach files"
+                aria-label="Attach files">
+                ＋
+              </button>
+
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.txt,.csv"
+                multiple
+                hidden>
+
+              <button
+                id="voiceBtn"
+                class="composer-tool"
+                type="button"
+                title="Voice input"
+                aria-label="Voice input">
+                🎙
+              </button>
+
+            </div>
+
+            <button
+              id="sendBtn"
+              class="send-button"
+              type="button"
+              aria-label="Send message">
+              ↑
+            </button>
+
+          </div>
         </div>
 
-        <div class="composer-caption">
-          <span>✧ Samantha AI can make mistakes. Verify important information.</span>
-        </div>
-      </section>
+        <p class="composer-disclaimer">
+          Samantha AI can make mistakes. Please verify important information.
+        </p>
+
+      </footer>
 
     </main>
   </div>
 
-  <!-- SETTINGS DIALOG -->
-  <dialog class="dialog-backdrop" id="settingsDialog">
-    <section
-      class="dialog-card"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settingsTitle"
-    >
-      <div class="dialog-header">
-        <div>
-          <span class="dialog-eyebrow">PERSONALIZE YOUR EXPERIENCE</span>
-          <h2 id="settingsTitle">Settings</h2>
-        </div>
+  <!-- Settings Dialog -->
+  <dialog id="settingsDialog" class="app-dialog">
 
-        <button
-          class="icon-btn dialog-close"
-          id="closeSettings"
-          aria-label="Close settings"
-        >✕</button>
+    <div class="dialog-header">
+      <div>
+        <h2>Settings</h2>
+        <p>Customize your Samantha experience.</p>
       </div>
 
-      <div class="settings-content">
+      <button id="closeSettings" class="icon-button"
+        type="button">×</button>
+    </div>
 
-        <label class="field-label" for="provider">AI Provider</label>
-        <select id="provider" class="settings-input">
-          <option value="hybrid">Hybrid AI</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="openai">OpenAI Compatible</option>
-        </select>
+    <div class="dialog-body">
 
-        <label class="field-label" for="accessCode">Access Code</label>
-        <input
-          type="password"
-          id="accessCode"
-          class="settings-input"
-          placeholder="Enter your access code"
-          autocomplete="off"
-        >
+      <label for="provider">AI Provider</label>
 
-        <div class="settings-divider"></div>
+      <select id="provider">
+        <option value="hybrid">Hybrid AI</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="openai">OpenAI Compatible</option>
+      </select>
 
-        <div class="setting-row">
-          <div>
-            <strong>Personal Memory</strong>
-            <small>Allow Samantha to use saved memories</small>
-          </div>
+      <label for="accessCode">Samantha Access Code</label>
 
-          <label class="toggle-switch">
-            <input type="checkbox" id="memoryToggle" checked>
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
+      <input
+        id="accessCode"
+        type="password"
+        placeholder="Enter your access code"
+        autocomplete="off">
 
-        <div class="setting-row">
-          <div>
-            <strong>Voice Response</strong>
-            <small>Samantha speaks her replies aloud</small>
-          </div>
+      <label class="setting-toggle">
+        <span>
+          <strong>Personal Memory</strong>
+          <small>Allow Samantha to use your saved memory.</small>
+        </span>
+        <input id="memoryToggle" type="checkbox" checked>
+      </label>
 
-          <label class="toggle-switch">
-            <input type="checkbox" id="voiceResponseToggle">
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
+      <label class="setting-toggle">
+        <span>
+          <strong>Voice Response</strong>
+          <small>Samantha speaks her responses in Hindi.</small>
+        </span>
+        <input id="voiceResponseToggle" type="checkbox">
+      </label>
 
-      </div>
+    </div>
 
-      <button class="dialog-primary-btn" id="saveSettings">
+    <div class="dialog-actions">
+      <button id="saveSettings" class="primary-button" type="button">
         Save Settings
       </button>
-    </section>
+    </div>
+
   </dialog>
 
-  <!-- PERSONAL MEMORY DIALOG -->
-  <dialog class="dialog-backdrop" id="memoryDialog">
-    <section
-      class="dialog-card memory-dialog-card"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="memoryTitle"
-    >
-      <div class="dialog-header">
-        <div>
-          <span class="dialog-eyebrow">YOUR PERSONAL KNOWLEDGE</span>
-          <h2 id="memoryTitle">Personal Memory</h2>
-        </div>
+  <!-- Personal Memory Dialog -->
+  <dialog id="memoryDialog" class="app-dialog">
 
-        <button
-          class="icon-btn dialog-close"
-          id="closeMemory"
-          aria-label="Close memory"
-        >✕</button>
+    <div class="dialog-header">
+      <div>
+        <h2>Personal Memory</h2>
+        <p>Information Samantha can use in future conversations.</p>
       </div>
 
-      <p class="dialog-description">
-        Save useful information that Samantha can use in future conversations.
-      </p>
+      <button id="closeMemory" class="icon-button"
+        type="button">×</button>
+    </div>
 
-      <label class="field-label" for="memoryText">
-        Your saved memories
-      </label>
+    <div class="dialog-body">
+      <label for="memoryText">Your saved memory</label>
 
       <textarea
         id="memoryText"
-        class="settings-input memory-textarea"
-        rows="8"
-        placeholder="Example: My favourite colour is blue..."
-      ></textarea>
+        rows="9"
+        placeholder="Example: My preferred name is Vishnu."></textarea>
+    </div>
 
-      <button class="dialog-primary-btn" id="saveMemory">
+    <div class="dialog-actions">
+      <button id="saveMemory" class="primary-button" type="button">
         Save Memory
       </button>
-    </section>
+    </div>
+
   </dialog>
 
-  <!-- MARKDOWN LIBRARIES -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+  <!-- Application Script -->
+  <script src="./app.js"></script>
 
-  <!-- MAIN APPLICATION -->
-  <script src="app.js"></script>
 </body>
 </html>
