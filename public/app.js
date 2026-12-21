@@ -3,8 +3,7 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   COMPLETE FRONTEND UPGRADE
-   CHATGPT STYLE + ADVANCED MATHJAX FIX
+   FRONTEND ENGINE - INTEGRATED VERSION
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -38,6 +37,7 @@ let activeChatId = null;
 let attachments = [];
 let busy = false;
 let recognition = null;
+let mathJaxQueue = Promise.resolve();
 
 /* =========================================
    STORAGE
@@ -96,24 +96,12 @@ function saveSettingsData() {
 
 function setToggle(id, value) {
   const element = $(id);
-  if (!element) return;
-
-  if (element.type === "checkbox") {
-    element.checked = Boolean(value);
-  } else {
-    element.value = String(value);
-  }
+  if (element) element.checked = Boolean(value);
 }
 
 function getToggle(id, fallback = false) {
   const element = $(id);
-  if (!element) return fallback;
-
-  if (element.type === "checkbox") {
-    return element.checked;
-  }
-
-  return element.value === "true";
+  return element ? element.checked : fallback;
 }
 
 /* =========================================
@@ -270,21 +258,27 @@ function safeLink(url) {
 }
 
 /* =========================================
-   ADVANCED MATHJAX RENDERING ENGINE
+   MATHJAX ENGINE
 ========================================= */
 
-let mathJaxQueue = Promise.resolve();
-
 async function waitForMathJax() {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 120; i++) {
     if (
       window.MathJax &&
       typeof window.MathJax.typesetPromise === "function"
     ) {
-      return true;
+      try {
+        if (window.MathJax.startup?.promise) {
+          await window.MathJax.startup.promise;
+        }
+
+        return true;
+      } catch (error) {
+        console.warn("MathJax startup error:", error);
+      }
     }
 
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
 
   return false;
@@ -298,21 +292,15 @@ function typesetMath(element) {
       const loaded = await waitForMathJax();
 
       if (!loaded) {
-        console.warn("MathJax failed to load.");
+        console.warn("MathJax did not load. Check internet/CDN.");
         return;
       }
 
-      if (window.MathJax.startup?.promise) {
-        await window.MathJax.startup.promise;
+      if (typeof window.MathJax.typesetClear === "function") {
+        window.MathJax.typesetClear([element]);
       }
 
-      if (typeof window.MathJax.typesetPromise === "function") {
-        if (typeof window.MathJax.typesetClear === "function") {
-          window.MathJax.typesetClear([element]);
-        }
-
-        await window.MathJax.typesetPromise([element]);
-      }
+      await window.MathJax.typesetPromise([element]);
     })
     .catch(error => {
       console.warn("MathJax rendering error:", error);
@@ -336,27 +324,27 @@ function renderInlineMarkdown(source) {
     return "@@INLINE" + index + "@@";
   });
 
-  // Protect LaTeX formulas
+  // Protect LaTeX
   const saveMath = math => {
     const index = mathItems.length;
     mathItems.push(math);
     return "@@MATH" + index + "@@";
   };
 
-  // Display math and bracket formulas
+  // Display and bracket math
   text = text.replace(
     /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/g,
     match => saveMath(match)
   );
 
-  // Inline dollar formulas
+  // Inline dollar math
   text = text.replace(
     /(^|[^$])\$([^$\n]+)\$(?!\$)/g,
     (match, prefix, formula) =>
       prefix + saveMath("$" + formula + "$")
   );
 
-  // Safe links
+  // Links
   text = text.replace(
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
     (_, label, url) => {
@@ -368,19 +356,19 @@ function renderInlineMarkdown(source) {
     }
   );
 
-  // Markdown formatting
+  // Formatting
   text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
   text = text.replace(/~~(.+?)~~/g, "<del>$1</del>");
   text = text.replace(/\*(.+?)\*/g, "<em>$1</em>");
 
-  // Restore inline code
+  // Restore code
   text = text.replace(
     /@@INLINE(\d+)@@/g,
     (_, index) => codeItems[Number(index)] || ""
   );
 
-  // Restore LaTeX
+  // Restore math
   text = text.replace(
     /@@MATH(\d+)@@/g,
     (_, index) => escapeHTML(mathItems[Number(index)] || "")
@@ -391,7 +379,6 @@ function renderInlineMarkdown(source) {
 
 /* =========================================
    MARKDOWN BLOCK RENDERER
-   MULTILINE MATH FIX
 ========================================= */
 
 function renderMarkdown(source) {
@@ -406,8 +393,6 @@ function renderMarkdown(source) {
   let codeLanguage = "";
   let inCode = false;
   let inQuote = false;
-
-  // Display math state
   let inMath = false;
   let mathLines = [];
   let mathClose = "";
@@ -442,35 +427,27 @@ function renderMarkdown(source) {
     closeQuote();
   };
 
-  // Detect closing delimiter inside an already-open block
-  const isMathClosed = (line, delimiter) => {
+  const mathClosed = (line, delimiter) => {
     const trimmed = line.trim();
 
-    if (delimiter === "$$") {
-      return trimmed === "$$" || line.includes("$$");
-    }
-
-    return trimmed === "\\]" || line.includes("\\]");
+    return delimiter === "$$"
+      ? trimmed === "$$" || line.includes("$$")
+      : trimmed === "\\]" || line.includes("\\]");
   };
 
-  // Detect opening and closing delimiter on the same line
-  const hasInlineMathClose = (line, delimiter) => {
+  const sameLineMath = (line, delimiter) => {
     const trimmed = line.trim();
 
-    if (delimiter === "$$") {
-      return trimmed.length > 2 &&
-        trimmed.indexOf("$$", 2) !== -1;
-    }
-
-    return trimmed.length > 2 &&
-      trimmed.indexOf("\\]", 2) !== -1;
+    return delimiter === "$$"
+      ? trimmed.length > 2 && trimmed.indexOf("$$", 2) !== -1
+      : trimmed.length > 2 && trimmed.indexOf("\\]", 2) !== -1;
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
 
-    // Code block start/end
+    // Code blocks
     if (!inMath && trimmed.startsWith("```")) {
       if (!inCode) {
         closeBlocks();
@@ -491,11 +468,11 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Continue collecting multiline math
+    // Multiline math
     if (inMath) {
       mathLines.push(line);
 
-      if (isMathClosed(line, mathClose)) {
+      if (mathClosed(line, mathClose)) {
         html += '<div class="math-display">' +
           escapeHTML(mathLines.join("\n")) +
           "</div>";
@@ -508,7 +485,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Detect display math
+    // Display math
     if (
       trimmed === "$$" ||
       trimmed === "\\[" ||
@@ -520,7 +497,7 @@ function renderMarkdown(source) {
       mathClose = trimmed.startsWith("$$") ? "$$" : "\\]";
       mathLines = [line];
 
-      if (hasInlineMathClose(trimmed, mathClose)) {
+      if (sameLineMath(trimmed, mathClose)) {
         html += '<div class="math-display">' +
           escapeHTML(line) +
           "</div>";
@@ -573,7 +550,7 @@ function renderMarkdown(source) {
       closeQuote();
     }
 
-    // Markdown table
+    // Markdown tables
     if (
       line.includes("|") &&
       i + 1 < lines.length &&
@@ -657,7 +634,6 @@ function renderMarkdown(source) {
     html += `<pre><code>${escapeHTML(codeLines.join("\n"))}</code></pre>`;
   }
 
-  // Recover unfinished math block
   if (inMath && mathLines.length) {
     html += '<div class="math-display">' +
       escapeHTML(mathLines.join("\n")) +
@@ -728,7 +704,6 @@ function renderMessage(message) {
         setTimeout(() => {
           copyButton.textContent = "📋 Copy";
         }, 1500);
-
       } catch {
         copyButton.textContent = "Copy unavailable";
       }
@@ -750,7 +725,7 @@ function renderMessage(message) {
 }
 
 /* =========================================
-   CHAT HISTORY OPEN / DELETE / RENAME
+   CHAT HISTORY
 ========================================= */
 
 function openChat(id) {
@@ -766,7 +741,9 @@ function openChat(id) {
   if (welcome) welcome.style.display = "none";
 
   selected.messages.forEach(renderMessage);
+
   closeDrawer();
+  renderHistory();
 }
 
 function deleteChat(id) {
@@ -778,7 +755,9 @@ function deleteChat(id) {
   chats = chats.filter(item => item.id !== id);
   saveChats();
 
-  if (activeChatId === id) createNewChat();
+  if (activeChatId === id) {
+    createNewChat();
+  }
 
   renderHistory();
 }
@@ -812,12 +791,40 @@ function renameChat(id) {
    HISTORY UI
 ========================================= */
 
+function createHistoryRow(item) {
+  const row = document.createElement("div");
+  row.className = "history-row";
+
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "drawer-item history-open";
+  open.textContent = "◷ " + (item.title || "New Chat");
+  open.addEventListener("click", () => openChat(item.id));
+
+  const rename = document.createElement("button");
+  rename.type = "button";
+  rename.className = "icon-button history-rename";
+  rename.textContent = "✎";
+  rename.title = "Rename";
+  rename.addEventListener("click", () => renameChat(item.id));
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "icon-button history-delete";
+  remove.textContent = "×";
+  remove.title = "Delete";
+
+  remove.addEventListener("click", () => {
+    if (confirm("Delete this conversation?")) {
+      deleteChat(item.id);
+    }
+  });
+
+  row.append(open, rename, remove);
+  return row;
+}
+
 function renderHistory(filter = "") {
-  const list = $("historyList");
-  if (!list) return;
-
-  list.innerHTML = "";
-
   const search = filter.toLowerCase().trim();
 
   const filtered = [...chats]
@@ -826,47 +833,42 @@ function renderHistory(filter = "") {
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  if (!filtered.length) {
-    const empty = document.createElement("p");
-    empty.textContent = "No conversations found.";
-    empty.style.color = "#929db5";
-    empty.style.fontSize = "12px";
-    list.appendChild(empty);
-    return;
+  const list = $("historyList");
+
+  if (list) {
+    list.innerHTML = "";
+
+    if (!filtered.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "No conversations found.";
+      empty.style.color = "#929db5";
+      empty.style.fontSize = "12px";
+      list.appendChild(empty);
+    } else {
+      filtered.forEach(item => {
+        list.appendChild(createHistoryRow(item));
+      });
+    }
   }
 
-  filtered.forEach(item => {
-    const row = document.createElement("div");
-    row.className = "history-row";
+  // Also update the top history panel
+  const panel = $("historyPanelContent");
 
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "drawer-item history-open";
-    open.textContent = "◷ " + (item.title || "New Chat");
-    open.addEventListener("click", () => openChat(item.id));
+  if (panel) {
+    panel.innerHTML = "";
 
-    const rename = document.createElement("button");
-    rename.type = "button";
-    rename.className = "icon-button history-rename";
-    rename.textContent = "✎";
-    rename.title = "Rename";
-    rename.addEventListener("click", () => renameChat(item.id));
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "icon-button history-delete";
-    remove.textContent = "×";
-    remove.title = "Delete";
-
-    remove.addEventListener("click", () => {
-      if (confirm("Delete this conversation?")) {
-        deleteChat(item.id);
-      }
-    });
-
-    row.append(open, rename, remove);
-    list.appendChild(row);
-  });
+    if (!filtered.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "No conversations found.";
+      empty.style.color = "#929db5";
+      empty.style.fontSize = "12px";
+      panel.appendChild(empty);
+    } else {
+      filtered.forEach(item => {
+        panel.appendChild(createHistoryRow(item));
+      });
+    }
+  }
 }
 
 /* =========================================
@@ -876,7 +878,7 @@ function renderHistory(filter = "") {
 function openDrawer() {
   $("sideDrawer")?.classList.add("open");
   $("drawerOverlay")?.classList.add("open");
-  renderHistory();
+  renderHistory($("historySearch")?.value || "");
 }
 
 function closeDrawer() {
@@ -926,22 +928,13 @@ function openSettings() {
 
   closeDrawer();
 
-  const dialog = $("settingsDialog");
-
-  if (dialog?.showModal) {
-    dialog.showModal();
-  } else {
-    dialog?.classList.add("open");
-  }
+  $("settingsDialog")?.showModal?.();
 }
 
 $("settingsBtn")?.addEventListener("click", openSettings);
 
 $("closeSettings")?.addEventListener("click", () => {
-  const dialog = $("settingsDialog");
-
-  if (dialog?.close) dialog.close();
-  else dialog?.classList.remove("open");
+  $("settingsDialog")?.close();
 });
 
 $("saveSettings")?.addEventListener("click", () => {
@@ -959,11 +952,7 @@ $("saveSettings")?.addEventListener("click", () => {
   );
 
   saveSettingsData();
-
-  const dialog = $("settingsDialog");
-
-  if (dialog?.close) dialog.close();
-  else dialog?.classList.remove("open");
+  $("settingsDialog")?.close();
 
   alert("Settings saved successfully.");
 });
@@ -982,23 +971,13 @@ function openMemory() {
   }
 
   closeDrawer();
-
-  const dialog = $("memoryDialog");
-
-  if (dialog?.showModal) {
-    dialog.showModal();
-  } else {
-    dialog?.classList.add("open");
-  }
+  $("memoryDialog")?.showModal?.();
 }
 
 $("memoryBtn")?.addEventListener("click", openMemory);
 
 $("closeMemory")?.addEventListener("click", () => {
-  const dialog = $("memoryDialog");
-
-  if (dialog?.close) dialog.close();
-  else dialog?.classList.remove("open");
+  $("memoryDialog")?.close();
 });
 
 $("saveMemory")?.addEventListener("click", () => {
@@ -1008,11 +987,7 @@ $("saveMemory")?.addEventListener("click", () => {
       $("memoryText")?.value.trim() || ""
     );
 
-    const dialog = $("memoryDialog");
-
-    if (dialog?.close) dialog.close();
-    else dialog?.classList.remove("open");
-
+    $("memoryDialog")?.close();
     alert("Personal memory saved.");
   } catch {
     alert("Could not save memory.");
@@ -1145,7 +1120,6 @@ async function compressImage(file) {
       type: "image",
       data: dataUrl
     };
-
   } finally {
     bitmap.close?.();
   }
@@ -1363,8 +1337,7 @@ if (fileInput) {
 }
 
 $("fileBtn")?.addEventListener("click", () => {
-  if (busy) return;
-  fileInput?.click();
+  if (!busy) fileInput?.click();
 });
 
 fileInput?.addEventListener("change", async event => {
@@ -1372,15 +1345,13 @@ fileInput?.addEventListener("change", async event => {
   if (!files.length) return;
 
   try {
-    const imageCount = attachments.filter(
-      item => item.type === "image"
-    ).length;
-
     if (files.length + attachments.length > 15) {
       throw new Error("Please select a maximum of 15 attachments.");
     }
 
-    let currentImageCount = imageCount;
+    let currentImageCount = attachments.filter(
+      item => item.type === "image"
+    ).length;
 
     for (const file of files) {
       if (file.size > 12 * 1024 * 1024) {
@@ -1388,6 +1359,7 @@ fileInput?.addEventListener("change", async event => {
       }
 
       const name = file.name.toLowerCase();
+
       const isImage = file.type.startsWith("image/") ||
         /\.(jpg|jpeg|png|webp)$/i.test(name);
 
@@ -1437,12 +1409,10 @@ fileInput?.addEventListener("change", async event => {
     }
 
     updateStatus("Hybrid AI Assistant");
-
   } catch (error) {
     console.error("Attachment error:", error);
     alert("File error: " + error.message);
     updateStatus("Hybrid AI Assistant");
-
   } finally {
     event.target.value = "";
   }
@@ -1541,13 +1511,11 @@ async function sendMessage() {
 
   let messageText = userText;
 
-  if (documentFiles.length) {
-    for (const document of documentFiles) {
-      messageText +=
-        "\n\nAttached document: " + document.name +
-        "\n\nDocument content:\n" +
-        document.text;
-    }
+  for (const document of documentFiles) {
+    messageText +=
+      "\n\nAttached document: " + document.name +
+      "\n\nDocument content:\n" +
+      document.text;
   }
 
   messageText = buildQuestionPrompt(messageText, currentFiles);
@@ -1594,7 +1562,9 @@ async function sendMessage() {
   if (sendBtn) sendBtn.disabled = true;
   if (fileInput) fileInput.disabled = true;
 
-  updateStatus(imageFiles.length ? "Analyzing images..." : "Thinking...");
+  updateStatus(
+    imageFiles.length ? "Analyzing images..." : "Thinking..."
+  );
 
   const typing = document.createElement("div");
   typing.className = "message assistant";
@@ -1833,5 +1803,5 @@ if ("serviceWorker" in navigator) {
 }
 
 console.log(
-  "Samantha AI Advanced Frontend with Advanced MathJax initialized."
+  "Samantha AI integrated frontend initialized."
 );
