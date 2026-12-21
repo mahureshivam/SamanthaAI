@@ -3,8 +3,8 @@
 
 /* =========================================
    SAMANTHA AI ULTIMATE
-   COMPLETE FRONTEND
-   CHATGPT STYLE + MATHJAX FIX
+   COMPLETE FRONTEND UPGRADE
+   CHATGPT STYLE + ADVANCED MATHJAX FIX
 ========================================= */
 
 const $ = id => document.getElementById(id);
@@ -270,29 +270,53 @@ function safeLink(url) {
 }
 
 /* =========================================
-   MATHJAX RENDERING ENGINE
+   ADVANCED MATHJAX RENDERING ENGINE
 ========================================= */
+
+let mathJaxQueue = Promise.resolve();
+
+async function waitForMathJax() {
+  for (let i = 0; i < 100; i++) {
+    if (
+      window.MathJax &&
+      typeof window.MathJax.typesetPromise === "function"
+    ) {
+      return true;
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+
+  return false;
+}
 
 function typesetMath(element) {
   if (!element) return;
 
-  const run = async () => {
-    try {
-      if (!window.MathJax) return;
+  mathJaxQueue = mathJaxQueue
+    .then(async () => {
+      const loaded = await waitForMathJax();
+
+      if (!loaded) {
+        console.warn("MathJax failed to load.");
+        return;
+      }
 
       if (window.MathJax.startup?.promise) {
         await window.MathJax.startup.promise;
       }
 
       if (typeof window.MathJax.typesetPromise === "function") {
+        if (typeof window.MathJax.typesetClear === "function") {
+          window.MathJax.typesetClear([element]);
+        }
+
         await window.MathJax.typesetPromise([element]);
       }
-    } catch (error) {
+    })
+    .catch(error => {
       console.warn("MathJax rendering error:", error);
-    }
-  };
-
-  run();
+    });
 }
 
 /* =========================================
@@ -319,9 +343,9 @@ function renderInlineMarkdown(source) {
     return "@@MATH" + index + "@@";
   };
 
-  // Display and bracket formulas
+  // Display math and bracket formulas
   text = text.replace(
-    /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\]/g,
+    /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/g,
     match => saveMath(match)
   );
 
@@ -418,12 +442,28 @@ function renderMarkdown(source) {
     closeQuote();
   };
 
+  // Detect closing delimiter inside an already-open block
   const isMathClosed = (line, delimiter) => {
+    const trimmed = line.trim();
+
     if (delimiter === "$$") {
-      return line.indexOf("$$", 2) !== -1;
+      return trimmed === "$$" || line.includes("$$");
     }
 
-    return line.indexOf("\\]", 2) !== -1;
+    return trimmed === "\\]" || line.includes("\\]");
+  };
+
+  // Detect opening and closing delimiter on the same line
+  const hasInlineMathClose = (line, delimiter) => {
+    const trimmed = line.trim();
+
+    if (delimiter === "$$") {
+      return trimmed.length > 2 &&
+        trimmed.indexOf("$$", 2) !== -1;
+    }
+
+    return trimmed.length > 2 &&
+      trimmed.indexOf("\\]", 2) !== -1;
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -451,7 +491,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Continue collecting a multiline formula
+    // Continue collecting multiline math
     if (inMath) {
       mathLines.push(line);
 
@@ -468,7 +508,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    // Detect display math beginning on its own line
+    // Detect display math
     if (
       trimmed === "$$" ||
       trimmed === "\\[" ||
@@ -480,7 +520,7 @@ function renderMarkdown(source) {
       mathClose = trimmed.startsWith("$$") ? "$$" : "\\]";
       mathLines = [line];
 
-      if (isMathClosed(trimmed, mathClose)) {
+      if (hasInlineMathClose(trimmed, mathClose)) {
         html += '<div class="math-display">' +
           escapeHTML(line) +
           "</div>";
@@ -617,7 +657,7 @@ function renderMarkdown(source) {
     html += `<pre><code>${escapeHTML(codeLines.join("\n"))}</code></pre>`;
   }
 
-  // Recover an unfinished math block instead of losing its content
+  // Recover unfinished math block
   if (inMath && mathLines.length) {
     html += '<div class="math-display">' +
       escapeHTML(mathLines.join("\n")) +
@@ -1793,5 +1833,5 @@ if ("serviceWorker" in navigator) {
 }
 
 console.log(
-  "Samantha AI Advanced Frontend with MathJax initialized."
+  "Samantha AI Advanced Frontend with Advanced MathJax initialized."
 );
