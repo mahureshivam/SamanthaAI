@@ -1,16 +1,15 @@
-
 {
   "id": "/",
-  "name": "Samantha AI Ultimate",
-  "short_name": "Samantha",
-  "description": "Your Hindi-first Hybrid AI Personal Assistant",
+  "name": "NEXUS AI — Personal Intelligence",
+  "short_name": "NEXUS",
+  "description": "Your personal Hindi-first AI intelligence environment",
   "lang": "hi",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#070a13",
-  "theme_color": "#070a13",
+  "background_color": "#060914",
+  "theme_color": "#060914",
   "categories": [
     "productivity",
     "utilities",
