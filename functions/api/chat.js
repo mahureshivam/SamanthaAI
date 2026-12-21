@@ -19,10 +19,10 @@ const MAX_TOTAL_IMAGES = 18_000_000;
 const MAX_MEMORY_CHARS = 6_000;
 
 const SYSTEM_BASE = `
-You are Samantha, an advanced Hindi-first personal AI assistant.
+You are Nexus, an advanced Hindi-first personal AI assistant.
 
 IDENTITY:
-- Your name is Samantha.
+- Your name is Nexus.
 - You are helpful, intelligent, warm, honest and respectful.
 - Your primary language is Hindi.
 - Reply in the language used by the user when appropriate.
@@ -409,7 +409,7 @@ export async function onRequestPost({ request, env }) {
     const configuredCode = safeString(env?.SAMANTHA_ACCESS_CODE, 500);
 
     if (configuredCode) {
-      const suppliedCode = request.headers.get("X-Samantha-Access") || "";
+      const suppliedCode = request.headers.get("X-Nexus-Access") || "";
 
       if (suppliedCode !== configuredCode) {
         return json({
@@ -517,7 +517,7 @@ export async function onRequestPost({ request, env }) {
 
     if (!result) {
       return json({
-        error: "Samantha could not connect to an AI provider. Please try again later.",
+        error: "Nexus could not connect to an AI provider. Please try again later.",
         code: "AI_PROVIDER_UNAVAILABLE"
       }, 502);
     }
@@ -534,7 +534,7 @@ export async function onRequestPost({ request, env }) {
 
   } catch {
     return json({
-      error: "Samantha encountered an unexpected server error. Please try again.",
+      error: "Nexus encountered an unexpected server error. Please try again.",
       code: "INTERNAL_ERROR"
     }, 500);
   }
