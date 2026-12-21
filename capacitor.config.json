@@ -1,7 +1,6 @@
-
 {
   "appId": "ai.samantha.assistant",
-  "appName": "Samantha AI Ultimate",
+  "appName": "NEXUS AI",
   "webDir": "public",
   "bundledWebRuntime": false,
   "server": {
@@ -10,7 +9,7 @@
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 1500,
-      "backgroundColor": "#070a13",
+      "backgroundColor": "#060914",
       "showSpinner": false
     }
   }
