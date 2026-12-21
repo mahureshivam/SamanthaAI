@@ -1,6 +1,17 @@
+
 {
   "appId": "ai.samantha.assistant",
   "appName": "Samantha AI Ultimate",
   "webDir": "public",
-  "bundledWebRuntime": false
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1500,
+      "backgroundColor": "#070a13",
+      "showSpinner": false
+    }
+  }
 }
