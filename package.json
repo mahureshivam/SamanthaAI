@@ -1,7 +1,6 @@
-
 {
-  "name": "samantha-ai-ultimate",
-  "version": "3.0.0",
+  "name": "nexus-ai",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
   "scripts": {
