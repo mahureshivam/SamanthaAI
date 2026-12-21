@@ -1,86 +1,130 @@
 
 "use strict";
 
-const CACHE_NAME = "samantha-ai-v2";
+/* =========================================
+   SAMANTHA AI ULTIMATE
+   SERVICE WORKER — VERSION 3.0
+========================================= */
+
+const CACHE_PREFIX = "samantha-ai-";
+const CACHE_NAME = "samantha-ai-v3";
 
 const APP_FILES = [
   "/",
   "/index.html",
   "/style.css",
   "/app.js",
-  "/manifest.webmanifest",
-  "/icon-192.png",
-  "/icon-512.png"
+  "/manifest.webmanifest"
 ];
 
-// Install
-self.addEventListener("install", (event) => {
+/* INSTALL */
+
+self.addEventListener("install", event => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_FILES))
-      .then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+
+      await Promise.all(
+        APP_FILES.map(async file => {
+          try {
+            const response = await fetch(file, {
+              cache: "reload"
+            });
+
+            if (response.ok) {
+              await cache.put(file, response);
+            }
+          } catch (error) {
+            // Individual files may be unavailable.
+          }
+        })
+      );
+
+      await self.skipWaiting();
+    })()
   );
 });
 
-// Activate
-self.addEventListener("activate", (event) => {
+/* ACTIVATE */
+
+self.addEventListener("activate", event => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
-        )
-      )
-      .then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+
+      await Promise.all(
+        keys
+          .filter(key =>
+            key.startsWith(CACHE_PREFIX) &&
+            key !== CACHE_NAME
+          )
+          .map(key => caches.delete(key))
+      );
+
+      await self.clients.claim();
+    })()
   );
 });
 
-// Fetch
-self.addEventListener("fetch", (event) => {
+/* FETCH */
+
+self.addEventListener("fetch", event => {
   const request = event.request;
 
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
 
-  // Ignore external requests
+  // Never cache external resources.
   if (url.origin !== self.location.origin) return;
 
-  // Never cache API responses
+  // Never cache API responses.
   if (url.pathname.startsWith("/api/")) return;
 
-  // HTML navigation: Network first
+  // Navigation: network first.
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => response)
-        .catch(async () => {
-          return await caches.match("/index.html") ||
-            Response.error();
-        })
-    );
-    return;
-  }
+      (async () => {
+        try {
+          const response = await fetch(request);
 
-  // Static files: Cache first
-  event.respondWith(
-    caches.match(request)
-      .then((cached) => {
-        if (cached) return cached;
-
-        return fetch(request).then((response) => {
           if (response.ok) {
-            const copy = response.clone();
-
-            caches.open(CACHE_NAME)
-              .then((cache) => cache.put(request, copy));
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put("/index.html", response.clone());
           }
 
           return response;
-        });
-      })
-      .catch(() => Response.error())
+        } catch (error) {
+          return (
+            await caches.match("/index.html") ||
+            Response.error()
+          );
+        }
+      })()
+    );
+
+    return;
+  }
+
+  // Static files: cache first, then network.
+  event.respondWith(
+    (async () => {
+      const cached = await caches.match(request);
+
+      if (cached) return cached;
+
+      try {
+        const response = await fetch(request);
+
+        if (response.ok && response.type === "basic") {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+
+        return response;
+      } catch (error) {
+        return Response.error();
+      }
+    })()
   );
 });
