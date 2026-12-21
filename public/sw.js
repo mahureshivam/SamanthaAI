@@ -2,12 +2,12 @@
 "use strict";
 
 /* =========================================
-   SAMANTHA AI ULTIMATE
+   NEXUS AI
    SERVICE WORKER — VERSION 3.0
 ========================================= */
 
-const CACHE_PREFIX = "samantha-ai-";
-const CACHE_NAME = "samantha-ai-v3";
+const CACHE_PREFIX = "nexus-ai-";
+const CACHE_NAME = "nexus-ai-v3-1";
 
 const APP_FILES = [
   "/",
