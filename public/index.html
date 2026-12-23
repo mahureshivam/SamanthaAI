@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070a13">
   <meta name="description" content="NEXUS AI - Your Personal Intelligence">
-
   <title>NEXUS AI — Personal Intelligence</title>
 
   <link rel="manifest" href="/manifest.webmanifest">
@@ -15,7 +14,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <script>
     window.MathJax = {
@@ -27,9 +26,7 @@
       options: {
         skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
       },
-      startup: {
-        typeset: false
-      }
+      startup: { typeset: false }
     };
   </script>
 
@@ -39,19 +36,19 @@
 </head>
 
 <body>
-
 <div class="app">
 
-  <!-- TOP BAR -->
   <header class="topbar">
-
     <div class="topbar-left">
-      <button id="menuBtn" class="icon-btn" aria-label="Open menu">☰</button>
+      <button id="menuBtn" class="icon-btn menu-trigger" type="button" aria-label="Open menu">☰</button>
     </div>
 
     <div class="brand">
       <div class="logo">N</div>
-      <span>NEXUS AI</span>
+      <div class="brand-copy">
+        <span class="brand-name">NEXUS AI</span>
+        <span class="brand-subtitle">PERSONAL INTELLIGENCE</span>
+      </div>
       <div class="topbar-indicator">
         <span class="online-dot"></span>
         <span>Online</span>
@@ -59,184 +56,207 @@
     </div>
 
     <div class="topbar-right">
-      <button id="historyBtn" class="icon-btn" aria-label="Chat history">◷</button>
-      <button id="newChatBtn" class="icon-btn" aria-label="New chat">＋</button>
+      <button id="historyBtn" class="icon-btn" type="button" aria-label="Chat history">◷</button>
+      <button id="newChatBtn" class="icon-btn new-chat-top" type="button" aria-label="New chat">＋</button>
     </div>
-
   </header>
 
-  <!-- MAIN -->
   <main class="main">
 
-    <!-- WELCOME -->
     <section id="welcome" class="welcome">
+      <div class="welcome-content">
 
-      <div class="orb-wrap">
-        <div class="orb-ring"></div>
-        <div class="orb"></div>
-      </div>
+        <div class="welcome-eyebrow">
+          <span class="eyebrow-line"></span>
+          YOUR INTELLIGENCE, REIMAGINED
+          <span class="eyebrow-line"></span>
+        </div>
 
-      <h1>Meet your <span>NEXUS</span></h1>
+        <div class="orb-wrap">
+          <div class="orb-ring"></div>
+          <div class="orb"></div>
+          <div class="orb-core-label">N</div>
+        </div>
 
-      <p>
-        Your personal intelligence.
-        सोचिए, पूछिए, बनाइए — सब एक ही जगह।
-      </p>
+        <h1>Meet your <span>NEXUS</span></h1>
 
-      <div class="capability-grid">
+        <p class="welcome-description">
+          आपका विचार, आपकी दुनिया, आपकी Intelligence.
+          <br>सोचिए, पूछिए, बनाइए — सब एक ही जगह।
+        </p>
 
-        <button class="prompt-card" data-prompt="मुझे कोई कठिन विषय आसान भाषा में समझाओ।">
-          <span class="card-icon">✦</span>
-          <strong>Explain Something</strong>
-          <small>सीखें और समझें</small>
-        </button>
+        <div class="welcome-status">
+          <span class="online-dot"></span>
+          READY TO ASSIST
+        </div>
 
-        <button class="prompt-card" data-prompt="मुझे coding में मदद करो।">
-          <span class="card-icon">⌘</span>
-          <strong>Help in Coding</strong>
-          <small>Code और debugging</small>
-        </button>
+        <div class="section-heading">
+          <span>EXPLORE YOUR POSSIBILITIES</span>
+          <span class="section-line"></span>
+        </div>
 
-        <button class="prompt-card" data-prompt="मेरे लिए एक creative idea बताओ।">
-          <span class="card-icon">✧</span>
-          <strong>Creative Ideas</strong>
-          <small>नई कल्पनाएँ</small>
-        </button>
+        <div class="capability-grid">
 
-        <button class="prompt-card" data-prompt="मुझे गणित का एक सवाल step by step हल करके समझाओ।">
-          <span class="card-icon">∑</span>
-          <strong>Mathematics</strong>
-          <small>गणित के समाधान</small>
-        </button>
+          <button class="prompt-card" data-prompt="मुझे कोई कठिन विषय आसान भाषा में समझाओ।">
+            <span class="card-icon">✦</span>
+            <strong>Explain Something</strong>
+            <small>सीखें और समझें</small>
+            <span class="card-arrow">↗</span>
+          </button>
 
-        <button class="prompt-card" data-prompt="आज के लिए मेरी productivity plan बनाओ।">
-          <span class="card-icon">◈</span>
-          <strong>Daily Planning</strong>
-          <small>काम की योजना</small>
-        </button>
+          <button class="prompt-card" data-prompt="मुझे coding में मदद करो।">
+            <span class="card-icon">⌘</span>
+            <strong>Help in Coding</strong>
+            <small>Code और debugging</small>
+            <span class="card-arrow">↗</span>
+          </button>
 
-        <button class="prompt-card" data-prompt="मुझे एक कहानी सुनाओ।">
-          <span class="card-icon">▤</span>
-          <strong>Story Writing</strong>
-          <small>कहानी और लेखन</small>
-        </button>
+          <button class="prompt-card" data-prompt="मेरे लिए एक creative idea बताओ।">
+            <span class="card-icon">✧</span>
+            <strong>Creative Ideas</strong>
+            <small>नई कल्पनाएँ</small>
+            <span class="card-arrow">↗</span>
+          </button>
 
-        <button class="prompt-card" data-prompt="इस विषय पर विस्तार से research करो: ">
-          <span class="card-icon">⌕</span>
-          <strong>Research</strong>
-          <small>जानकारी और विश्लेषण</small>
-        </button>
+          <button class="prompt-card" data-prompt="मुझे गणित का एक सवाल step by step हल करके समझाओ।">
+            <span class="card-icon">∑</span>
+            <strong>Mathematics</strong>
+            <small>गणित के समाधान</small>
+            <span class="card-arrow">↗</span>
+          </button>
 
-        <button class="prompt-card" data-prompt="मुझे एक नया project बनाने में मदद करो।">
-          <span class="card-icon">⚡</span>
-          <strong>Build a Project</strong>
-          <small>नए प्रोजेक्ट बनाएँ</small>
-        </button>
+          <button class="prompt-card" data-prompt="आज के लिए मेरी productivity plan बनाओ।">
+            <span class="card-icon">◈</span>
+            <strong>Daily Planning</strong>
+            <small>काम की योजना</small>
+            <span class="card-arrow">↗</span>
+          </button>
 
+          <button class="prompt-card" data-prompt="मुझे एक कहानी सुनाओ।">
+            <span class="card-icon">▤</span>
+            <strong>Story Writing</strong>
+            <small>कहानी और लेखन</small>
+            <span class="card-arrow">↗</span>
+          </button>
+
+          <button class="prompt-card" data-prompt="इस विषय पर विस्तार से research करो: ">
+            <span class="card-icon">⌕</span>
+            <strong>Research</strong>
+            <small>जानकारी और विश्लेषण</small>
+            <span class="card-arrow">↗</span>
+          </button>
+
+          <button class="prompt-card" data-prompt="मुझे एक नया project बनाने में मदद करो।">
+            <span class="card-icon">⚡</span>
+            <strong>Build a Project</strong>
+            <small>नए प्रोजेक्ट बनाएँ</small>
+            <span class="card-arrow">↗</span>
+          </button>
+
+        </div>
       </div>
     </section>
 
-    <!-- CHAT MESSAGES -->
     <section id="chat" class="chat" aria-live="polite"></section>
 
-    <!-- COMPOSER -->
     <footer class="composer">
-
       <div id="attachmentPreview" class="attachment-preview"></div>
 
-      <div class="composer-inner">
+      <div class="composer-shell">
+        <div class="composer-inner">
 
-        <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach file">
-          ＋
-        </button>
+          <button id="attachBtn" class="icon-btn composer-tool" type="button" aria-label="Attach file">＋</button>
 
-        <input
-          id="fileInput"
-          type="file"
-          accept="image/*,.pdf,.docx,.txt,.csv,.md,.json,.xml"
-          multiple
-          hidden
-        >
+          <input
+            id="fileInput"
+            type="file"
+            accept="image/*,.pdf,.docx,.txt,.csv,.md,.json,.xml"
+            multiple
+            hidden
+          >
 
-        <textarea
-          id="messageInput"
-          rows="1"
-          placeholder="Nexus से कुछ पूछिए..."
-          aria-label="Message"
-        ></textarea>
+          <textarea
+            id="messageInput"
+            rows="1"
+            placeholder="NEXUS से कुछ पूछिए..."
+            aria-label="Message"
+          ></textarea>
 
-        <button id="voiceBtn" class="icon-btn" type="button" aria-label="Voice input">
-          🎙
-        </button>
+          <button id="voiceBtn" class="icon-btn composer-tool" type="button" aria-label="Voice input">🎙</button>
 
-        <button id="stopGenerationBtn" class="stop-btn" type="button" hidden>
-          ■
-        </button>
+          <button id="stopGenerationBtn" class="stop-btn" type="button" hidden>■</button>
 
-        <button id="sendBtn" class="send-btn" type="button" aria-label="Send message">
-          ↑
-        </button>
+          <button id="sendBtn" class="send-btn" type="button" aria-label="Send message">↑</button>
 
+        </div>
       </div>
 
       <div class="composer-note">
-        Nexus AI can make mistakes. महत्वपूर्ण जानकारी verify करें।
+        <span class="note-spark">✦</span>
+        NEXUS AI can make mistakes. महत्वपूर्ण जानकारी verify करें।
       </div>
-
     </footer>
 
   </main>
 
-  <!-- DRAWER OVERLAY -->
   <div id="drawerOverlay" class="drawer-overlay"></div>
 
-  <!-- SIDE DRAWER -->
   <aside id="drawer" class="drawer">
-
     <div class="drawer-header">
-      <div class="brand">
+      <div class="brand drawer-brand">
         <div class="logo">N</div>
-        <span>NEXUS AI</span>
+        <div class="brand-copy">
+          <span class="brand-name">NEXUS AI</span>
+          <span class="brand-subtitle">PERSONAL INTELLIGENCE</span>
+        </div>
       </div>
-      <button id="closeDrawer" class="icon-btn" type="button">✕</button>
+      <button id="closeDrawer" class="icon-btn" type="button" aria-label="Close menu">✕</button>
     </div>
 
     <div class="drawer-content">
+      <div class="drawer-section-label">WORKSPACE</div>
 
       <button id="newChatDrawerBtn" class="drawer-item" type="button">
-        ＋ New Chat
+        <span class="drawer-icon">＋</span> New Chat
       </button>
 
       <button id="openHistoryBtn" class="drawer-item" type="button">
-        ◷ Chat History
+        <span class="drawer-icon">◷</span> Chat History
       </button>
 
+      <div class="drawer-section-label">INTELLIGENCE</div>
+
       <button id="openMemoryBtn" class="drawer-item" type="button">
-        ◈ Personal Memory
+        <span class="drawer-icon">◈</span> Personal Memory
       </button>
 
       <button id="openIntelligenceBtn" class="drawer-item" type="button">
-        ✧ Intelligence Core
+        <span class="drawer-icon">✧</span> Intelligence Core
       </button>
+
+      <div class="drawer-section-label">PREFERENCES</div>
 
       <button id="openSettingsBtn" class="drawer-item" type="button">
-        ⚙ Settings
+        <span class="drawer-icon">⚙</span> Settings
       </button>
-
     </div>
 
     <div class="drawer-footer">
-      <small>NEXUS AI · Personal Intelligence</small>
+      <div class="drawer-footer-mark">N</div>
+      <div>
+        <strong>NEXUS AI</strong>
+        <small>Personal Intelligence Platform</small>
+      </div>
     </div>
-
   </aside>
 
-  <!-- HISTORY PANEL -->
   <aside id="historyPanel" class="history-panel">
-
     <div class="history-header">
-      <h3>Chat History</h3>
-      <button id="closeHistoryBtn" class="icon-btn" type="button">✕</button>
+      <div>
+        <span class="panel-kicker">YOUR WORKSPACE</span>
+        <h3>Chat History</h3>
+      </div>
+      <button id="closeHistoryBtn" class="icon-btn" type="button" aria-label="Close history">✕</button>
     </div>
 
     <input
@@ -249,7 +269,6 @@
     <div id="historyPanelContent" class="history-list">
       <div id="historyList"></div>
     </div>
-
   </aside>
 
   <dialog id="intelligenceDialog" class="nexus-dialog">
@@ -258,19 +277,25 @@
       <h2>✧ Intelligence Core</h2>
       <p>Your personal AI environment</p>
     </div>
+
     <div class="intelligence-grid">
       <div class="intelligence-card"><span>AI ENGINE</span><strong id="coreProvider">Hybrid AI</strong><small>Provider preference</small></div>
       <div class="intelligence-card"><span>MEMORY</span><strong id="coreMemory">Enabled</strong><small>On this device</small></div>
       <div class="intelligence-card"><span>VOICE</span><strong id="coreVoice">Ready</strong><small>Browser speech support</small></div>
       <div class="intelligence-card"><span>CONVERSATIONS</span><strong id="coreChats">0</strong><small>Saved locally</small></div>
     </div>
-    <div class="dialog-actions"><button id="closeIntelligence" type="button">Close</button></div>
+
+    <div class="dialog-actions">
+      <button id="closeIntelligence" type="button">Close</button>
+    </div>
   </dialog>
 
-  <!-- SETTINGS DIALOG -->
-  <dialog id="settingsDialog">
-
-    <h2>⚙ Nexus Settings</h2>
+  <dialog id="settingsDialog" class="nexus-dialog">
+    <div class="dialog-heading">
+      <div class="dialog-kicker">CONFIGURATION</div>
+      <h2>⚙ Nexus Settings</h2>
+      <p>Manage your NEXUS experience.</p>
+    </div>
 
     <label for="provider">AI Provider</label>
     <select id="provider">
@@ -280,12 +305,7 @@
     </select>
 
     <label for="accessCode">Access Code</label>
-    <input
-      id="accessCode"
-      type="password"
-      autocomplete="off"
-      placeholder="Enter access code"
-    >
+    <input id="accessCode" type="password" autocomplete="off" placeholder="Enter access code">
 
     <div class="toggle-row">
       <label for="memoryToggle">Personal Memory</label>
@@ -304,43 +324,29 @@
 
     <div class="dialog-actions">
       <button id="closeSettings" type="button">Close</button>
-      <button id="saveSettingsBtn" class="primary-btn" type="button">
-        Save Settings
-      </button>
+      <button id="saveSettingsBtn" class="primary-btn" type="button">Save Settings</button>
     </div>
-
   </dialog>
 
-  <!-- PERSONAL MEMORY DIALOG -->
-  <dialog id="memoryDialog">
-
-    <h2>◈ Personal Memory</h2>
-
-    <p>
-      यहाँ Nexus के लिए उपयोगी जानकारी और preferences लिखें।
-    </p>
+  <dialog id="memoryDialog" class="nexus-dialog">
+    <div class="dialog-heading">
+      <div class="dialog-kicker">PERSONALIZATION</div>
+      <h2>◈ Personal Memory</h2>
+      <p>यहाँ NEXUS के लिए उपयोगी जानकारी और preferences लिखें।</p>
+    </div>
 
     <label for="memoryText">Your Memory</label>
-
-    <textarea
-      id="memoryText"
-      rows="8"
-      placeholder="उदाहरण: मेरी पसंदीदा भाषा हिंदी है..."
-    ></textarea>
+    <textarea id="memoryText" rows="8" placeholder="उदाहरण: मेरी पसंदीदा भाषा हिंदी है..."></textarea>
 
     <div class="dialog-actions">
       <button id="clearMemoryBtn" type="button">Clear</button>
       <button id="closeMemoryBtn" type="button">Close</button>
-      <button id="saveMemoryBtn" class="primary-btn" type="button">
-        Save Memory
-      </button>
+      <button id="saveMemoryBtn" class="primary-btn" type="button">Save Memory</button>
     </div>
-
   </dialog>
 
 </div>
 
 <script src="/app.js"></script>
-
 </body>
 </html>
