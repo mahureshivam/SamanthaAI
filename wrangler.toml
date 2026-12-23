@@ -1,11 +1,9 @@
+
 name = "samanthaai"
 compatibility_date = "2026-12-16"
 pages_build_output_dir = "public"
 
-# Add secrets/variables in Cloudflare dashboard:
-# SAMANTHA_ACCESS_CODE (secret)
-# OPENAI_API_KEY (secret)
-# OPENAI_BASE_URL (variable, optional)
-# OPENAI_MODEL (variable, optional)
-# GEMINI_API_KEY (secret, optional)
-# GEMINI_MODEL (variable, optional)
+[[d1_databases]]
+binding = "DB"
+database_name = "nexus-tasks"
+database_id = "6225b7c6-68b1-4af5-9e31-5693e2364d1e"
