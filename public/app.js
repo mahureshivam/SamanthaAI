@@ -4,11 +4,11 @@
 /* =========================================================
    NEXUS AI — PERSONAL INTELLIGENCE
    Frontend Engine | Hindi First | Hybrid AI
-   Version 3.2.0
+   Version 3.3.0
 ========================================================= */
 
 (() => {
-  const VERSION = "3.2.0";
+  const VERSION = "3.3.0";
   const API_URL = "/api/chat";
 
   const LIMITS = {
@@ -106,7 +106,10 @@
         "",
       provider: ["hybrid", "gemini", "openai"].includes(saved.provider)
         ? saved.provider
-        : "hybrid"
+        : "hybrid",
+      saveHistory: saved.saveHistory !== false,
+      personalMemory: saved.personalMemory !== false,
+      voiceResponse: saved.voiceResponse === true
     };
   }
 
@@ -147,7 +150,9 @@
   }
 
   function loadChats() {
-    const stored = safeRead(KEYS.chats, []);
+    const stored = settings.saveHistory
+      ? safeRead(KEYS.chats, [])
+      : [];
 
     chats = Array.isArray(stored)
       ? stored.filter(item =>
@@ -197,6 +202,7 @@
     }
 
     chats = trimmed;
+
     safeWrite(KEYS.chats, chats);
 
     try {
@@ -1007,29 +1013,25 @@
     const controller = new AbortController();
     activeController = controller;
 
-    const timeout = setTimeout(() => controller.abort(), LIMITS.requestTimeout);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      LIMITS.requestTimeout
+    );
 
     try {
       const headers = {
         "Content-Type": "application/json"
       };
 
-      /*
-       * Header values must be Latin-1 compatible.
-       * Unicode access codes are encoded safely as UTF-8 Base64.
-       *
-       * Backend must decode the same format to compare the original code.
-       * ASCII access codes continue using the original header format.
-       */
-
       const accessCode = String(settings.accessCode || "").trim();
 
       if (accessCode) {
         if (/^[\x20-\x7E]*$/.test(accessCode)) {
-          headers["X-Samantha-Access"] = accessCode;
+          // Must match X-Nexus-Access checked by chat.js
+          headers["X-Nexus-Access"] = accessCode;
         } else {
           throw new Error(
-            "Access Code में unsupported characters हैं। फिलहाल English अक्षर, नंबर और सामान्य symbols वाला Access Code इस्तेमाल करें।"
+            "Access Code में unsupported characters हैं। English अक्षर, नंबर और सामान्य symbols इस्तेमाल करें।"
           );
         }
       }
@@ -1051,6 +1053,7 @@
 
         try {
           const data = await response.json();
+
           if (typeof data?.error === "string") {
             message = data.error.slice(0, 300);
           }
@@ -1145,7 +1148,7 @@
 
     const placeholderBubble = document.createElement("div");
     placeholderBubble.className = "message-content";
-    placeholderBubble.textContent = "Nexus सोच रहा है...";
+    placeholderBubble.textContent = "NEXUS सोच रहा है...";
 
     placeholder.appendChild(placeholderBubble);
     chat.appendChild(placeholder);
@@ -1288,8 +1291,13 @@
   function openSettings() {
     const dialog = $("settingsDialog");
 
-    if ($("provider")) $("provider").value = settings.provider;
-    if ($("accessCode")) $("accessCode").value = settings.accessCode;
+    if ($("provider")) {
+      $("provider").value = settings.provider;
+    }
+
+    if ($("accessCode")) {
+      $("accessCode").value = settings.accessCode;
+    }
 
     if ($("memoryToggle")) {
       $("memoryToggle").checked = settings.personalMemory !== false;
@@ -1299,8 +1307,15 @@
       $("voiceResponseToggle").checked = settings.voiceResponse;
     }
 
-    if (dialog?.showModal) dialog.showModal();
-    else dialog?.classList.add("open");
+    if ($("saveHistoryToggle")) {
+      $("saveHistoryToggle").checked = settings.saveHistory;
+    }
+
+    if (dialog?.showModal) {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog?.classList.add("open");
+    }
   }
 
   function saveSettingsFromUI() {
@@ -1322,10 +1337,17 @@
       settings.voiceResponse = $("voiceResponseToggle").checked;
     }
 
+    if ($("saveHistoryToggle")) {
+      settings.saveHistory = $("saveHistoryToggle").checked;
+    }
+
     saveSettings();
 
     if (!settings.saveHistory) {
-      localStorage.removeItem(KEYS.chats);
+      try {
+        localStorage.removeItem(KEYS.chats);
+        localStorage.removeItem(KEYS.active);
+      } catch (_) {}
     } else {
       saveChats();
     }
@@ -1338,10 +1360,15 @@
   function openMemory() {
     const dialog = $("memoryDialog");
 
-    if ($("memoryText")) $("memoryText").value = memory;
+    if ($("memoryText")) {
+      $("memoryText").value = memory;
+    }
 
-    if (dialog?.showModal) dialog.showModal();
-    else dialog?.classList.add("open");
+    if (dialog?.showModal) {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog?.classList.add("open");
+    }
   }
 
   function saveMemoryFromUI() {
@@ -1502,8 +1529,11 @@
       $("coreChats").textContent = String(chats.length);
     }
 
-    if (dialog?.showModal) dialog.showModal();
-    else dialog?.classList.add("open");
+    if (dialog?.showModal) {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog?.classList.add("open");
+    }
   });
 
   $("closeIntelligence")?.addEventListener("click", () => {
@@ -1543,7 +1573,9 @@
 
     saveMemory("");
 
-    if ($("memoryText")) $("memoryText").value = "";
+    if ($("memoryText")) {
+      $("memoryText").value = "";
+    }
 
     showToast("Memory साफ हो गई।");
   });
@@ -1593,7 +1625,7 @@
     const target = event.target;
 
     if (target.closest(
-      "input, textarea, button, dialog, .historyPanel, .drawer"
+      "input, textarea, button, dialog, .history-panel, .drawer, .historyPanel"
     )) return;
 
     if (
@@ -1651,7 +1683,7 @@
 
   /* ================= PUBLIC INTERFACE ================= */
 
-  window.Samantha = {
+  window.Nexus = {
     version: VERSION,
     sendMessage,
     createNewChat,
@@ -1666,5 +1698,8 @@
     copyText,
     showToast
   };
+
+  // Backward compatibility with older Samantha integrations.
+  window.Samantha = window.Nexus;
 
 })();
