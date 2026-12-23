@@ -3,17 +3,17 @@
 
 /* ============================================================
    NEXUS AI — PERSONAL INTELLIGENCE PLATFORM
-   FRONTEND ENGINE V6.2
+   FRONTEND ENGINE V6.3
    Hindi First | Hybrid AI | Multimodal | Developer Mode
    Backend Compatibility: V6.1+
 ============================================================ */
 
 (() => {
-  const VERSION = "6.2.0";
+  const VERSION = "6.3.0";
   const API_URL = "/api/chat";
 
-  if (window.__NEXUS_V62_INITIALIZED__) return;
-  window.__NEXUS_V62_INITIALIZED__ = true;
+  if (window.__NEXUS_V63_INITIALIZED__) return;
+  window.__NEXUS_V63_INITIALIZED__ = true;
 
   const LIMITS = {
     message: 10000,
@@ -157,10 +157,7 @@
   }
 
   function loadMemory() {
-    return safeGet(
-      KEYS.memory,
-      safeGet(KEYS.legacyMemory, "")
-    );
+    return safeGet(KEYS.memory, safeGet(KEYS.legacyMemory, ""));
   }
 
   function saveSettings() {
@@ -361,6 +358,9 @@
   function switchChat(id) {
     if (!chats.some(item => item.id === id)) return;
 
+    // Prevent an old response from appearing in another chat.
+    if (isGenerating) stopGeneration();
+
     activeChatId = id;
     pendingFiles = [];
 
@@ -372,6 +372,10 @@
   }
 
   function deleteChat(id) {
+    if (isGenerating && activeChatId === id) {
+      stopGeneration();
+    }
+
     chats = chats.filter(item => item.id !== id);
 
     if (activeChatId === id) {
@@ -684,10 +688,10 @@
   }
 
   function installDiagnosticsStyles() {
-    if ($("nexusV62Styles")) return;
+    if ($("nexusV63Styles")) return;
 
     const style = document.createElement("style");
-    style.id = "nexusV62Styles";
+    style.id = "nexusV63Styles";
 
     style.textContent = `
       .nexus-diagnostics {
@@ -798,6 +802,10 @@
         width: 20px;
         height: 20px;
         accent-color: #36d9ff;
+      }
+
+      #stopGenerationBtn[hidden] {
+        display: none !important;
       }
 
       @media (max-width: 480px) {
@@ -919,8 +927,9 @@
   ) {
     const wrapper = document.createElement("div");
 
+    // V6.3 FIX: Match the CSS selectors .message.user / .message.assistant.
     wrapper.className =
-      `message ${role === "user" ? "user-message" : "assistant-message"}`;
+      `message ${role === "user" ? "user" : "assistant"}`;
 
     const bubble = document.createElement("div");
     bubble.className = "message-content";
@@ -1017,7 +1026,6 @@
       actions.append(copy, up, down);
       wrapper.appendChild(actions);
 
-      // Diagnostics are only visible in Developer Mode.
       addDiagnosticsUI(wrapper, diagnostics);
     }
 
@@ -1396,6 +1404,7 @@
       sendBtn.parentElement?.appendChild(button);
     }
 
+    button.hidden = true;
     button.addEventListener("click", stopGeneration);
     return button;
   }
@@ -1403,12 +1412,15 @@
   const stopBtn = createStopButton();
 
   function setGenerating(value) {
-    isGenerating = value;
-    sendBtn.disabled = value;
-    input.disabled = value;
-    stopBtn.style.display = value ? "inline-block" : "none";
+    isGenerating = Boolean(value);
+    sendBtn.disabled = isGenerating;
+    input.disabled = isGenerating;
 
-    if (!value) input.focus();
+    // V6.3 FIX: Toggle the actual hidden attribute.
+    stopBtn.hidden = !isGenerating;
+    stopBtn.style.display = isGenerating ? "inline-flex" : "";
+
+    if (!isGenerating) input.focus();
   }
 
   function stopGeneration() {
@@ -1578,7 +1590,10 @@
 
     addMessageElement("user", messageText, true, sentImageFiles);
 
-    if (welcome) welcome.style.display = "none";
+    if (welcome) {
+      welcome.hidden = true;
+      welcome.style.display = "none";
+    }
 
     input.value = "";
     input.style.height = "";
@@ -1594,7 +1609,7 @@
     const requestNumber = ++generationId;
 
     const placeholder = document.createElement("div");
-    placeholder.className = "message assistant-message";
+    placeholder.className = "message assistant";
 
     const placeholderBubble = document.createElement("div");
     placeholderBubble.className = "message-content";
@@ -1606,6 +1621,10 @@
 
     try {
       const prepared = await prepareAttachments(filesToProcess);
+
+      // V6.3 FIX: Do not start API request after user has stopped.
+      if (requestNumber !== generationId) return;
+
       const conversation = buildConversation(item);
 
       if (prepared.documentText) {
@@ -1642,13 +1661,16 @@
 
       item.updatedAt = Date.now();
 
-      addMessageElement(
-        "assistant",
-        reply,
-        true,
-        [],
-        metadata
-      );
+      // Only render into the chat that owns this response.
+      if (activeChatId === item.id) {
+        addMessageElement(
+          "assistant",
+          reply,
+          true,
+          [],
+          metadata
+        );
+      }
 
       saveChats();
       renderHistory();
@@ -1658,13 +1680,13 @@
     } catch (error) {
       placeholder.remove();
 
+      if (requestNumber !== generationId) return;
+
       if (error.name === "AbortError") {
-        if (requestNumber === generationId) {
-          addMessageElement(
-            "assistant",
-            "अनुरोध रोक दिया गया या समय सीमा समाप्त हो गई। कृपया दोबारा कोशिश करें।"
-          );
-        }
+        addMessageElement(
+          "assistant",
+          "अनुरोध रोक दिया गया या समय सीमा समाप्त हो गई। कृपया दोबारा कोशिश करें।"
+        );
       } else {
         console.error("NEXUS API:", error);
 
@@ -1910,7 +1932,6 @@
 
     $("settingsDialog")?.close();
 
-    // Re-render immediately so old diagnostics also hide/show.
     refreshDiagnostics();
 
     showToast(
