@@ -3,18 +3,20 @@
 
 /* =========================================
    NEXUS AI
-   SERVICE WORKER — VERSION 3.0
+   SERVICE WORKER — VERSION 3.3.0
 ========================================= */
 
 const CACHE_PREFIX = "nexus-ai-";
-const CACHE_NAME = "nexus-ai-v3-1";
+const CACHE_NAME = "nexus-ai-v3-3";
 
 const APP_FILES = [
   "/",
   "/index.html",
   "/style.css",
   "/app.js",
-  "/manifest.webmanifest"
+  "/manifest.webmanifest",
+  "/icon-192.png",
+  "/icon-512.png"
 ];
 
 /* INSTALL */
@@ -35,7 +37,7 @@ self.addEventListener("install", event => {
               await cache.put(file, response);
             }
           } catch (error) {
-            // Individual files may be unavailable.
+            // Continue if an optional file is unavailable.
           }
         })
       );
@@ -75,13 +77,12 @@ self.addEventListener("fetch", event => {
 
   const url = new URL(request.url);
 
-  // Never cache external resources.
   if (url.origin !== self.location.origin) return;
 
-  // Never cache API responses.
+  // Never cache API requests.
   if (url.pathname.startsWith("/api/")) return;
 
-  // Navigation: network first.
+  // HTML navigation: network first.
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
@@ -106,7 +107,7 @@ self.addEventListener("fetch", event => {
     return;
   }
 
-  // Static files: cache first, then network.
+  // Static assets: cache first.
   event.respondWith(
     (async () => {
       const cached = await caches.match(request);
