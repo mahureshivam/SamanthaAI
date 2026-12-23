@@ -4,13 +4,11 @@
 /* =========================================================
    NEXUS AI — PERSONAL INTELLIGENCE
    Frontend Engine | Hindi First | Hybrid AI
-   Compatible with existing Samantha HTML structure
+   Version 3.2.0
 ========================================================= */
 
 (() => {
-  /* -------------------- CONFIG -------------------- */
-
-  const VERSION = "3.1.0";
+  const VERSION = "3.2.0";
   const API_URL = "/api/chat";
 
   const LIMITS = {
@@ -37,8 +35,7 @@
     settings: "sam_settings_v2",
     legacyProvider: "sam_provider",
     legacyAccess: "sam_access",
-    legacyMemory: "sam_memory",
-    legacyHistory: "sam_history"
+    legacyMemory: "sam_memory"
   };
 
   const DEFAULT_SETTINGS = {
@@ -57,11 +54,9 @@
   const welcome = $("welcome");
 
   if (!chat || !input || !sendBtn) {
-    console.error("Samantha: Required chat elements are missing.");
+    console.error("NEXUS: Required chat elements missing.");
     return;
   }
-
-  /* -------------------- STATE -------------------- */
 
   let chats = [];
   let activeChatId = null;
@@ -71,20 +66,19 @@
   let pendingFiles = [];
   let isGenerating = false;
   let activeController = null;
+  let generationId = 0;
   let speechRecognition = null;
   let speechVoices = [];
-  let generationId = 0;
-
   let mathQueue = Promise.resolve();
+  let toastTimer;
 
-  /* -------------------- STORAGE -------------------- */
+  /* ================= STORAGE ================= */
 
   function safeRead(key, fallback) {
     try {
       const value = localStorage.getItem(key);
       return value ? JSON.parse(value) : fallback;
-    } catch (error) {
-      console.warn("Storage read error:", key, error);
+    } catch (_) {
       return fallback;
     }
   }
@@ -94,8 +88,8 @@
       localStorage.setItem(key, JSON.stringify(value));
       return true;
     } catch (error) {
-      console.warn("Storage write error:", error);
-      showToast("Storage भर गया है। कुछ पुरानी chats हटाएँ।");
+      console.warn("Storage error:", error);
+      showToast("Storage भर गया है।");
       return false;
     }
   }
@@ -117,9 +111,7 @@
   }
 
   function loadMemory() {
-    const saved = localStorage.getItem(KEYS.memory);
-
-    return saved ||
+    return localStorage.getItem(KEYS.memory) ||
       localStorage.getItem(KEYS.legacyMemory) ||
       "";
   }
@@ -147,8 +139,10 @@
     try {
       localStorage.setItem(KEYS.memory, memory);
       localStorage.setItem(KEYS.legacyMemory, memory);
-    } catch (error) {
+      return true;
+    } catch (_) {
       showToast("Memory save नहीं हो पाई।");
+      return false;
     }
   }
 
@@ -180,20 +174,19 @@
     if (!settings.saveHistory) return;
 
     const trimmed = chats.slice(0, LIMITS.historyChats);
-
     let total = 0;
 
     for (const item of trimmed) {
-      const messages = item.messages.slice(-LIMITS.historyMessages);
-
-      item.messages = messages.map(message => ({
-        role: message.role,
-        content: String(message.content || "").slice(0, LIMITS.message),
-        displayText: message.displayText
-          ? String(message.displayText).slice(0, LIMITS.message)
-          : undefined,
-        time: message.time || Date.now()
-      }));
+      item.messages = item.messages
+        .slice(-LIMITS.historyMessages)
+        .map(message => ({
+          role: message.role,
+          content: String(message.content || "").slice(0, LIMITS.message),
+          displayText: message.displayText
+            ? String(message.displayText).slice(0, LIMITS.message)
+            : undefined,
+          time: message.time || Date.now()
+        }));
 
       total += JSON.stringify(item).length;
     }
@@ -204,17 +197,14 @@
     }
 
     chats = trimmed;
-
     safeWrite(KEYS.chats, chats);
 
     try {
       localStorage.setItem(KEYS.active, activeChatId || "");
-    } catch (error) {
-      console.warn(error);
-    }
+    } catch (_) {}
   }
 
-  /* -------------------- CHAT MANAGEMENT -------------------- */
+  /* ================= CHAT MANAGEMENT ================= */
 
   function makeId() {
     return Date.now().toString(36) +
@@ -235,6 +225,7 @@
     activeChatId = item.id;
 
     pendingFiles = [];
+    showAttachments();
     saveChats();
 
     if (render) {
@@ -256,6 +247,7 @@
     activeChatId = id;
     pendingFiles = [];
 
+    showAttachments();
     saveChats();
     renderChat();
     renderHistory();
@@ -273,7 +265,6 @@
     saveChats();
     renderChat();
     renderHistory();
-
     showToast("Chat delete हो गई।");
   }
 
@@ -300,7 +291,7 @@
     }
   }
 
-  /* -------------------- SAFE MARKDOWN -------------------- */
+  /* ================= MARKDOWN ================= */
 
   function escapeHTML(value) {
     return String(value).replace(/[&<>"']/g, char => ({
@@ -319,16 +310,13 @@
       if (["https:", "http:", "mailto:"].includes(parsed.protocol)) {
         return escapeHTML(parsed.href);
       }
-    } catch (error) {
-      return "";
-    }
+    } catch (_) {}
 
     return "";
   }
 
   function renderInline(text) {
     let value = escapeHTML(text);
-
     const codeBlocks = [];
 
     value = value.replace(/`([^`]+)`/g, (_, code) => {
@@ -343,6 +331,7 @@
       /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
       (_, label, url) => {
         const safe = safeURL(url);
+
         return safe
           ? `<a href="${safe}" target="_blank" rel="noopener noreferrer">${label}</a>`
           : label;
@@ -370,13 +359,15 @@
 
     const blocks = [];
 
-    text = text.replace(/```([\w-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-      const index = blocks.push(
-        `<pre class="code-block"><code class="language-${escapeHTML(lang || "text")}">${escapeHTML(code)}</code></pre>`
-      ) - 1;
+    text = text.replace(/```([\w-]*)\n?([\s\S]*?)```/g,
+      (_, lang, code) => {
+        const index = blocks.push(
+          `<pre class="code-block"><code class="language-${escapeHTML(lang || "text")}">${escapeHTML(code)}</code></pre>`
+        ) - 1;
 
-      return `@@BLOCK${index}@@`;
-    });
+        return `@@BLOCK${index}@@`;
+      }
+    );
 
     text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
       const index = blocks.push(
@@ -386,38 +377,6 @@
       return `@@BLOCK${index}@@`;
     });
 
-    text = text.replace(
-      /(^|\n)(\|.+\|\n\|[\s|:-]+\|(?:\n\|.*\|)*)/g,
-      (_, prefix, table) => {
-        const rows = table.trim().split("\n");
-        const cells = rows.map(row =>
-          row.split("|").slice(1, -1).map(cell => cell.trim())
-        );
-
-        if (cells.length < 2) return prefix + table;
-
-        const headers = cells[0];
-        const body = cells.slice(2);
-
-        const html = `
-          <div class="table-scroll">
-            <table class="markdown-table">
-              <thead><tr>${headers.map(cell =>
-                `<th>${renderInline(cell)}</th>`
-              ).join("")}</tr></thead>
-              <tbody>${body.map(row =>
-                `<tr>${row.map(cell =>
-                  `<td>${renderInline(cell)}</td>`
-                ).join("")}</tr>`
-              ).join("")}</tbody>
-            </table>
-          </div>`;
-
-        const index = blocks.push(html) - 1;
-        return prefix + `@@BLOCK${index}@@`;
-      }
-    );
-
     const lines = text.split("\n");
     const output = [];
 
@@ -426,17 +385,15 @@
     let inQuote = false;
 
     function closeList() {
-      if (inList) {
-        output.push(listType === "ol" ? "</ol>" : "</ul>");
-        inList = false;
-      }
+      if (!inList) return;
+      output.push(listType === "ol" ? "</ol>" : "</ul>");
+      inList = false;
     }
 
     function closeQuote() {
-      if (inQuote) {
-        output.push("</blockquote>");
-        inQuote = false;
-      }
+      if (!inQuote) return;
+      output.push("</blockquote>");
+      inQuote = false;
     }
 
     for (const line of lines) {
@@ -460,6 +417,7 @@
       if (heading) {
         closeList();
         closeQuote();
+
         const level = heading[1].length;
         output.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
         continue;
@@ -480,7 +438,9 @@
           inQuote = true;
         }
 
-        output.push(`<p>${renderInline(trimmed.replace(/^>\s?/, ""))}</p>`);
+        output.push(
+          `<p>${renderInline(trimmed.replace(/^>\s?/, ""))}</p>`
+        );
         continue;
       }
 
@@ -504,24 +464,19 @@
 
       closeList();
       closeQuote();
-
       output.push(`<p>${renderInline(trimmed)}</p>`);
     }
 
     closeList();
     closeQuote();
 
-    let html = output.join("\n");
-
-    html = html.replace(
+    return output.join("\n").replace(
       /@@BLOCK(\d+)@@/g,
       (_, index) => blocks[Number(index)] || ""
     );
-
-    return html;
   }
 
-  /* -------------------- MESSAGE RENDERING -------------------- */
+  /* ================= MESSAGE RENDERING ================= */
 
   function renderChat() {
     const item = getActiveChat();
@@ -535,7 +490,11 @@
     }
 
     item.messages.forEach(message => {
-      addMessageElement(message.role, message.displayText || message.content, false);
+      addMessageElement(
+        message.role,
+        message.displayText || message.content,
+        false
+      );
     });
 
     scrollToBottom();
@@ -544,7 +503,9 @@
 
   function addMessageElement(role, content, shouldScroll = true, imageFiles = []) {
     const wrapper = document.createElement("div");
-    wrapper.className = `message ${role === "user" ? "user-message" : "assistant-message"}`;
+
+    wrapper.className =
+      `message ${role === "user" ? "user-message" : "assistant-message"}`;
 
     const bubble = document.createElement("div");
     bubble.className = "message-content";
@@ -553,35 +514,47 @@
       if (content) {
         const textNode = document.createElement("div");
         textNode.className = "user-message-text";
-        textNode.textContent = String(content || "");
+        textNode.textContent = String(content);
         bubble.appendChild(textNode);
       }
+
       if (imageFiles.length) {
         const gallery = document.createElement("div");
         gallery.className = "sent-image-gallery";
+
         imageFiles.forEach(file => {
           try {
             const image = document.createElement("img");
             image.src = URL.createObjectURL(file);
             image.alt = file.name || "Attached image";
             image.loading = "lazy";
+
             image.addEventListener("click", () => {
               const viewer = document.createElement("div");
               viewer.className = "image-lightbox";
+
               const close = document.createElement("button");
               close.type = "button";
-              close.setAttribute("aria-label", "Close image");
               close.textContent = "×";
+              close.setAttribute("aria-label", "Close image");
+
               const large = document.createElement("img");
               large.alt = image.alt;
               large.src = image.src;
+
+              close.addEventListener("click", () => viewer.remove());
+              viewer.addEventListener("click", event => {
+                if (event.target === viewer) viewer.remove();
+              });
+
               viewer.append(close, large);
-              viewer.addEventListener("click", () => viewer.remove());
               document.body.appendChild(viewer);
             });
+
             gallery.appendChild(image);
           } catch (_) {}
         });
+
         bubble.appendChild(gallery);
       }
     } else {
@@ -598,10 +571,7 @@
       copy.type = "button";
       copy.className = "message-copy";
       copy.textContent = "कॉपी करें";
-
-      copy.addEventListener("click", () => {
-        copyText(content);
-      });
+      copy.addEventListener("click", () => copyText(content));
 
       actions.appendChild(copy);
       wrapper.appendChild(actions);
@@ -610,7 +580,6 @@
     chat.appendChild(wrapper);
 
     if (shouldScroll) scrollToBottom();
-
     if (role !== "user") typesetMath(wrapper);
 
     return wrapper;
@@ -623,7 +592,7 @@
   }
 
   function typesetMath(element) {
-    if (!window.MathJax || !window.MathJax.typesetPromise) return;
+    if (!window.MathJax?.typesetPromise) return;
 
     mathQueue = mathQueue
       .then(() => window.MathJax.typesetPromise([element]))
@@ -632,9 +601,7 @@
     return mathQueue;
   }
 
-  /* -------------------- TOAST -------------------- */
-
-  let toastTimer;
+  /* ================= TOAST & COPY ================= */
 
   function showToast(message) {
     let toast = $("samToast");
@@ -673,22 +640,30 @@
     }, 2600);
   }
 
-  async function copyText(text) {
+  async function copyText(value) {
+    const text = String(value || "");
+
     try {
-      await navigator.clipboard.writeText(String(text || ""));
+      await navigator.clipboard.writeText(text);
       showToast("कॉपी हो गया।");
-    } catch (error) {
+    } catch (_) {
       const area = document.createElement("textarea");
-      area.value = String(text || "");
+      area.value = text;
       document.body.appendChild(area);
       area.select();
-      document.execCommand("copy");
+
+      try {
+        document.execCommand("copy");
+        showToast("कॉपी हो गया।");
+      } catch (_) {
+        showToast("Copy नहीं हो पाया।");
+      }
+
       area.remove();
-      showToast("कॉपी हो गया।");
     }
   }
 
-  /* -------------------- ATTACHMENTS -------------------- */
+  /* ================= ATTACHMENTS ================= */
 
   function getFileInput() {
     return $("fileInput") ||
@@ -710,9 +685,7 @@
       area.id = "attachmentPreview";
       area.className = "attachment-preview";
 
-      const composer = input.closest(".composer") ||
-        input.parentElement;
-
+      const composer = input.closest(".composer") || input.parentElement;
       composer?.insertBefore(area, input);
     }
 
@@ -749,6 +722,24 @@
     });
   }
 
+  function readAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("File पढ़ने में समस्या।"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function readAsText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Document पढ़ने में समस्या।"));
+      reader.readAsText(file);
+    });
+  }
+
   async function compressImage(file) {
     let source = file;
 
@@ -767,15 +758,17 @@
         canvas.height = Math.round(bitmap.height * scale);
 
         const context = canvas.getContext("2d");
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
+        if (!context) throw new Error("Canvas unavailable");
+
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         bitmap.close();
 
-        source = await new Promise(resolve => {
+        const compressed = await new Promise(resolve => {
           canvas.toBlob(resolve, "image/jpeg", 0.82);
         });
 
-        if (!source) throw new Error("Image compression failed.");
+        if (compressed) source = compressed;
       } catch (error) {
         console.warn("Image compression:", error);
         source = file;
@@ -787,7 +780,7 @@
     }
 
     const data = await readAsDataURL(source);
-    const base64 = data.split(",")[1];
+    const base64 = String(data).split(",")[1];
 
     if (!base64) throw new Error("Image पढ़ी नहीं जा सकी।");
 
@@ -800,37 +793,13 @@
     };
   }
 
-  function readAsDataURL(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error("File पढ़ने में समस्या।"));
-
-      reader.readAsDataURL(file);
-    });
-  }
-
-  function readAsText(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("Document पढ़ने में समस्या।"));
-
-      reader.readAsText(file);
-    });
-  }
-
   async function extractPDF(file) {
     if (!window.pdfjsLib) {
       throw new Error("PDF reader उपलब्ध नहीं है।");
     }
 
-    const buffer = await file.arrayBuffer();
-
     const pdf = await window.pdfjsLib.getDocument({
-      data: new Uint8Array(buffer)
+      data: new Uint8Array(await file.arrayBuffer())
     }).promise;
 
     const totalPages = Math.min(pdf.numPages, LIMITS.pdfPages);
@@ -847,11 +816,8 @@
       const page = await pdf.getPage(pageNumber);
       const content = await page.getTextContent();
 
-      const pageText = content.items
-        .map(item => item.str || "")
-        .join(" ");
-
-      result += `\n\n[Page ${pageNumber}]\n${pageText}`;
+      result += `\n\n[Page ${pageNumber}]\n` +
+        content.items.map(item => item.str || "").join(" ");
 
       if (result.length > LIMITS.pdfText) {
         result = result.slice(0, LIMITS.pdfText);
@@ -861,11 +827,11 @@
     }
 
     if (!result.trim()) {
-      result = "[PDF में extract किया जा सकने वाला text नहीं मिला। यह scanned PDF हो सकती है.]";
+      result = "[PDF में extract किया जा सकने वाला text नहीं मिला।]";
     }
 
     if (truncated) {
-      result += "\n\n[सूचना: PDF का कुछ हिस्सा सीमा के कारण नहीं पढ़ा गया.]";
+      result += "\n\n[PDF का कुछ हिस्सा सीमा के कारण नहीं पढ़ा गया.]";
     }
 
     return result;
@@ -874,9 +840,7 @@
   async function extractDocument(file) {
     const extension = file.name.split(".").pop().toLowerCase();
 
-    if (extension === "pdf") {
-      return extractPDF(file);
-    }
+    if (extension === "pdf") return extractPDF(file);
 
     if (extension === "docx") {
       if (!window.mammoth) {
@@ -894,7 +858,7 @@
       return (await readAsText(file)).slice(0, LIMITS.documentText);
     }
 
-    throw new Error(`${file.name}: यह file format समर्थित नहीं है।`);
+    throw new Error(`${file.name}: यह format समर्थित नहीं है।`);
   }
 
   async function handleFiles(files) {
@@ -944,12 +908,12 @@
     showAttachments();
   }
 
-  async function prepareAttachments() {
-    const result = [];
+  async function prepareAttachments(files) {
+    const images = [];
     const documents = [];
     let totalImageBytes = 0;
 
-    for (const item of pendingFiles) {
+    for (const item of files) {
       if (item.type === "document") {
         documents.push(
           `\n\n--- Document: ${item.name} ---\n${item.text}`
@@ -958,23 +922,22 @@
       }
 
       const image = await compressImage(item.file);
-
       totalImageBytes += image.size;
 
       if (totalImageBytes > LIMITS.totalImages) {
         throw new Error("सभी images का combined size 18 MB से अधिक है।");
       }
 
-      result.push(image);
+      images.push(image);
     }
 
     return {
-      images: result,
+      images,
       documentText: documents.join("\n").slice(0, LIMITS.totalContext)
     };
   }
 
-  /* -------------------- STOP GENERATION -------------------- */
+  /* ================= GENERATION ================= */
 
   function createStopButton() {
     let button = $("stopGenerationBtn");
@@ -1001,7 +964,6 @@
     }
 
     button.addEventListener("click", stopGeneration);
-
     return button;
   }
 
@@ -1009,39 +971,35 @@
 
   function setGenerating(value) {
     isGenerating = value;
-
     sendBtn.disabled = value;
     input.disabled = value;
-
     stopBtn.style.display = value ? "inline-block" : "none";
 
-    if (!value) {
-      input.disabled = false;
-      sendBtn.disabled = false;
-      input.focus();
-    }
+    if (!value) input.focus();
   }
 
   function stopGeneration() {
-    if (!activeController) return;
+    if (!activeController && !isGenerating) return;
 
     generationId++;
-    activeController.abort();
-    activeController = null;
+
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
 
     setGenerating(false);
     showToast("Generation रोक दी गई।");
   }
 
-  /* -------------------- API ENGINE -------------------- */
+  /* ================= API ENGINE ================= */
 
   function buildConversation(item) {
     return item.messages
       .slice(-LIMITS.apiMessages)
       .map(message => ({
         role: message.role,
-        content: String(message.content || "")
-          .slice(0, LIMITS.message)
+        content: String(message.content || "").slice(0, LIMITS.message)
       }));
   }
 
@@ -1049,17 +1007,36 @@
     const controller = new AbortController();
     activeController = controller;
 
-    const timeout = setTimeout(() => {
-      controller.abort();
-    }, LIMITS.requestTimeout);
+    const timeout = setTimeout(() => controller.abort(), LIMITS.requestTimeout);
 
     try {
+      const headers = {
+        "Content-Type": "application/json"
+      };
+
+      /*
+       * Header values must be Latin-1 compatible.
+       * Unicode access codes are encoded safely as UTF-8 Base64.
+       *
+       * Backend must decode the same format to compare the original code.
+       * ASCII access codes continue using the original header format.
+       */
+
+      const accessCode = String(settings.accessCode || "").trim();
+
+      if (accessCode) {
+        if (/^[\x20-\x7E]*$/.test(accessCode)) {
+          headers["X-Samantha-Access"] = accessCode;
+        } else {
+          throw new Error(
+            "Access Code में unsupported characters हैं। फिलहाल English अक्षर, नंबर और सामान्य symbols वाला Access Code इस्तेमाल करें।"
+          );
+        }
+      }
+
       const response = await fetch(API_URL, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Samantha-Access": settings.accessCode || ""
-        },
+        headers,
         body: JSON.stringify({
           provider: settings.provider,
           messages,
@@ -1074,7 +1051,7 @@
 
         try {
           const data = await response.json();
-          if (data && typeof data.error === "string") {
+          if (typeof data?.error === "string") {
             message = data.error.slice(0, 300);
           }
         } catch (_) {}
@@ -1093,6 +1070,14 @@
       }
 
       return data;
+
+    } catch (error) {
+      if (controller.signal.aborted && error.name !== "AbortError") {
+        throw new DOMException("Request timed out", "AbortError");
+      }
+
+      throw error;
+
     } finally {
       clearTimeout(timeout);
 
@@ -1102,7 +1087,7 @@
     }
   }
 
-  /* -------------------- SEND MESSAGE -------------------- */
+  /* ================= SEND MESSAGE ================= */
 
   async function sendMessage(customText) {
     if (isGenerating) return;
@@ -1114,28 +1099,30 @@
     if (!messageText && !pendingFiles.length) return;
 
     if (messageText.length > LIMITS.message) {
-      showToast("Message बहुत लंबा है। अधिकतम 10,000 characters।");
+      showToast("Message बहुत लंबा है।");
       return;
     }
 
     const item = getActiveChat() || createNewChat(false);
 
-    const userDisplay = messageText ||
-      pendingFiles.map(file => file.name).join(", ");
+    const filesToProcess = [...pendingFiles];
 
-    const userMessage = {
+    const userDisplay = messageText ||
+      filesToProcess.map(file => file.name).join(", ");
+
+    item.messages.push({
       role: "user",
       content: messageText,
       displayText: userDisplay,
       time: Date.now()
-    };
+    });
 
-    item.messages.push(userMessage);
     updateChatTitle(item);
 
-    const sentImageFiles = pendingFiles
+    const sentImageFiles = filesToProcess
       .filter(file => file.type === "image")
       .map(file => file.file);
+
     addMessageElement("user", messageText, true, sentImageFiles);
 
     if (welcome) welcome.style.display = "none";
@@ -1143,7 +1130,6 @@
     input.value = "";
     input.style.height = "";
 
-    const filesToProcess = [...pendingFiles];
     pendingFiles = [];
     showAttachments();
 
@@ -1156,28 +1142,24 @@
 
     const placeholder = document.createElement("div");
     placeholder.className = "message assistant-message";
-    placeholder.innerHTML = `
-      <div class="message-content">
-        <span class="sam-thinking">Nexus सोच रहा है...</span>
-      </div>
-    `;
 
+    const placeholderBubble = document.createElement("div");
+    placeholderBubble.className = "message-content";
+    placeholderBubble.textContent = "Nexus सोच रहा है...";
+
+    placeholder.appendChild(placeholderBubble);
     chat.appendChild(placeholder);
     scrollToBottom();
 
     try {
-      pendingFiles = filesToProcess;
-
-      const prepared = await prepareAttachments();
-
-      pendingFiles = [];
+      const prepared = await prepareAttachments(filesToProcess);
 
       let conversation = buildConversation(item);
 
       if (prepared.documentText) {
         const last = conversation[conversation.length - 1];
 
-        if (last && last.role === "user") {
+        if (last?.role === "user") {
           last.content = (
             last.content +
             "\n\nAttached document content:\n" +
@@ -1211,9 +1193,7 @@
       saveChats();
       renderHistory();
 
-      if (settings.voiceResponse) {
-        speak(reply);
-      }
+      if (settings.voiceResponse) speak(reply);
 
     } catch (error) {
       placeholder.remove();
@@ -1222,15 +1202,15 @@
         if (requestNumber === generationId) {
           addMessageElement(
             "assistant",
-            "माफ़ कीजिए, अनुरोध रोक दिया गया या समय सीमा समाप्त हो गई। कृपया फिर कोशिश करें।"
+            "अनुरोध रोक दिया गया या समय सीमा समाप्त हो गई। कृपया दोबारा कोशिश करें।"
           );
         }
       } else {
-        console.error("Samantha API:", error);
+        console.error("NEXUS API:", error);
 
         addMessageElement(
           "assistant",
-          `माफ़ कीजिए, अभी जवाब प्राप्त नहीं हो पाया।\n\n**समस्या:** ${error.message || "Connection error"}`
+          `माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\n**समस्या:** ${error.message || "Connection error"}`
         );
       }
 
@@ -1241,20 +1221,15 @@
     }
   }
 
-  /* -------------------- HISTORY UI -------------------- */
+  /* ================= HISTORY ================= */
 
   function renderHistory() {
-    const list = $("historyList");
-    const panel = $("historyPanelContent");
-
-    const target = list || panel;
-
+    const target = $("historyList") || $("historyPanelContent");
     if (!target) return;
 
     target.innerHTML = "";
 
-    const searchValue = ($("historySearch")?.value || "")
-      .toLowerCase();
+    const searchValue = ($("historySearch")?.value || "").toLowerCase();
 
     chats.forEach(item => {
       if (!item.title.toLowerCase().includes(searchValue)) return;
@@ -1262,15 +1237,12 @@
       const row = document.createElement("div");
       row.className = "history-item";
 
-      if (item.id === activeChatId) {
-        row.classList.add("active");
-      }
+      if (item.id === activeChatId) row.classList.add("active");
 
       const title = document.createElement("button");
       title.type = "button";
       title.className = "history-title";
       title.textContent = item.title;
-
       title.addEventListener("click", () => switchChat(item.id));
 
       const rename = document.createElement("button");
@@ -1299,7 +1271,7 @@
     });
   }
 
-  /* -------------------- DRAWER -------------------- */
+  /* ================= DRAWER ================= */
 
   function openDrawer() {
     $("drawer")?.classList.add("open");
@@ -1311,7 +1283,7 @@
     $("drawerOverlay")?.classList.remove("show");
   }
 
-  /* -------------------- SETTINGS -------------------- */
+  /* ================= SETTINGS ================= */
 
   function openSettings() {
     const dialog = $("settingsDialog");
@@ -1334,7 +1306,7 @@
   function saveSettingsFromUI() {
     const provider = $("provider")?.value;
 
-    if (provider && ["hybrid", "gemini", "openai"].includes(provider)) {
+    if (["hybrid", "gemini", "openai"].includes(provider)) {
       settings.provider = provider;
     }
 
@@ -1353,9 +1325,7 @@
     saveSettings();
 
     if (!settings.saveHistory) {
-      try {
-        localStorage.removeItem(KEYS.chats);
-      } catch (_) {}
+      localStorage.removeItem(KEYS.chats);
     } else {
       saveChats();
     }
@@ -1363,14 +1333,12 @@
     $("settingsDialog")?.close();
   }
 
-  /* -------------------- PERSONAL MEMORY -------------------- */
+  /* ================= PERSONAL MEMORY ================= */
 
   function openMemory() {
     const dialog = $("memoryDialog");
 
-    const field = $("memoryText");
-
-    if (field) field.value = memory;
+    if ($("memoryText")) $("memoryText").value = memory;
 
     if (dialog?.showModal) dialog.showModal();
     else dialog?.classList.add("open");
@@ -1378,24 +1346,22 @@
 
   function saveMemoryFromUI() {
     const field = $("memoryText");
-
     if (!field) return;
 
-    saveMemory(field.value);
-
-    $("memoryDialog")?.close();
-    showToast("Personal Memory सुरक्षित हो गई।");
+    if (saveMemory(field.value)) {
+      $("memoryDialog")?.close();
+      showToast("Personal Memory सुरक्षित हो गई।");
+    }
   }
 
-  /* -------------------- VOICE INPUT -------------------- */
+  /* ================= VOICE INPUT ================= */
 
   function initVoiceInput() {
     const SpeechRecognition =
       window.SpeechRecognition ||
       window.webkitSpeechRecognition;
 
-    const voiceBtn = $("voiceBtn") ||
-      $("micBtn");
+    const voiceBtn = $("voiceBtn") || $("micBtn");
 
     if (!voiceBtn) return;
 
@@ -1434,17 +1400,15 @@
         speechRecognition.start();
         voiceBtn.classList.add("recording");
       } catch (_) {
-        speechRecognition.stop();
         voiceBtn.classList.remove("recording");
       }
     });
   }
 
-  /* -------------------- VOICE RESPONSE -------------------- */
+  /* ================= VOICE RESPONSE ================= */
 
   function loadVoices() {
     if (!window.speechSynthesis) return;
-
     speechVoices = speechSynthesis.getVoices();
   }
 
@@ -1474,7 +1438,7 @@
     speechSynthesis.speak(utterance);
   }
 
-  /* -------------------- INPUT EVENTS -------------------- */
+  /* ================= EVENT LISTENERS ================= */
 
   sendBtn.addEventListener("click", () => sendMessage());
 
@@ -1514,22 +1478,44 @@
 
   $("openIntelligenceBtn")?.addEventListener("click", () => {
     closeDrawer();
+
     const dialog = $("intelligenceDialog");
-    if ($("coreProvider")) $("coreProvider").textContent = settings.provider === "hybrid" ? "Hybrid AI" : settings.provider;
-    if ($("coreMemory")) $("coreMemory").textContent = settings.personalMemory === false ? "Disabled" : "Enabled";
-    if ($("coreVoice")) $("coreVoice").textContent = (window.SpeechRecognition || window.webkitSpeechRecognition) ? "Available" : "Unsupported";
-    if ($("coreChats")) $("coreChats").textContent = String(chats.length);
+
+    if ($("coreProvider")) {
+      $("coreProvider").textContent =
+        settings.provider === "hybrid" ? "Hybrid AI" : settings.provider;
+    }
+
+    if ($("coreMemory")) {
+      $("coreMemory").textContent =
+        settings.personalMemory === false ? "Disabled" : "Enabled";
+    }
+
+    if ($("coreVoice")) {
+      $("coreVoice").textContent =
+        (window.SpeechRecognition || window.webkitSpeechRecognition)
+          ? "Available"
+          : "Unsupported";
+    }
+
+    if ($("coreChats")) {
+      $("coreChats").textContent = String(chats.length);
+    }
+
     if (dialog?.showModal) dialog.showModal();
+    else dialog?.classList.add("open");
   });
-  $("closeIntelligence")?.addEventListener("click", () => $("intelligenceDialog")?.close());
+
+  $("closeIntelligence")?.addEventListener("click", () => {
+    $("intelligenceDialog")?.close();
+  });
 
   $("menuBtn")?.addEventListener("click", openDrawer);
   $("closeDrawer")?.addEventListener("click", closeDrawer);
   $("drawerOverlay")?.addEventListener("click", closeDrawer);
 
   $("historyBtn")?.addEventListener("click", () => {
-    const panel = $("historyPanel");
-    panel?.classList.toggle("open");
+    $("historyPanel")?.classList.toggle("open");
     renderHistory();
   });
 
@@ -1539,18 +1525,24 @@
   $("openSettingsBtn")?.addEventListener("click", openSettings);
 
   $("saveSettingsBtn")?.addEventListener("click", saveSettingsFromUI);
-  $("closeSettings")?.addEventListener("click", () => $("settingsDialog")?.close());
-  $("closeMemoryBtn")?.addEventListener("click", () => $("memoryDialog")?.close());
+
+  $("closeSettings")?.addEventListener("click", () => {
+    $("settingsDialog")?.close();
+  });
+
+  $("closeMemoryBtn")?.addEventListener("click", () => {
+    $("memoryDialog")?.close();
+  });
 
   $("memoryBtn")?.addEventListener("click", openMemory);
   $("openMemoryBtn")?.addEventListener("click", openMemory);
-
   $("saveMemoryBtn")?.addEventListener("click", saveMemoryFromUI);
 
   $("clearMemoryBtn")?.addEventListener("click", () => {
     if (!confirm("क्या Personal Memory साफ करनी है?")) return;
 
     saveMemory("");
+
     if ($("memoryText")) $("memoryText").value = "";
 
     showToast("Memory साफ हो गई।");
@@ -1567,7 +1559,7 @@
     fileInput?.click();
   });
 
-  /* -------------------- STARTER PROMPTS -------------------- */
+  /* ================= STARTER PROMPTS ================= */
 
   document.querySelectorAll(
     ".prompt-card, .suggestion-card, [data-prompt]"
@@ -1582,14 +1574,13 @@
     });
   });
 
-  /* -------------------- PULL-UP NEW CHAT -------------------- */
+  /* ================= PULL-UP NEW CHAT ================= */
 
   let touchStartY = 0;
   let touchStartX = 0;
 
   document.addEventListener("touchstart", event => {
     const touch = event.changedTouches[0];
-
     touchStartY = touch.clientY;
     touchStartX = touch.clientX;
   }, { passive: true });
@@ -1599,12 +1590,11 @@
 
     const deltaY = touchStartY - touch.clientY;
     const deltaX = Math.abs(touchStartX - touch.clientX);
-
     const target = event.target;
 
-    if (target.closest("input, textarea, button, dialog, .historyPanel, .drawer")) {
-      return;
-    }
+    if (target.closest(
+      "input, textarea, button, dialog, .historyPanel, .drawer"
+    )) return;
 
     if (
       deltaY > 150 &&
@@ -1616,7 +1606,7 @@
     }
   }, { passive: true });
 
-  /* -------------------- SERVICE WORKER -------------------- */
+  /* ================= SERVICE WORKER ================= */
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
@@ -1627,12 +1617,10 @@
     });
   }
 
-  /* -------------------- KEYBOARD SHORTCUTS -------------------- */
+  /* ================= KEYBOARD SHORTCUTS ================= */
 
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      closeDrawer();
-    }
+    if (event.key === "Escape") closeDrawer();
 
     if (
       (event.ctrlKey || event.metaKey) &&
@@ -1643,7 +1631,7 @@
     }
   });
 
-  /* -------------------- INITIALIZATION -------------------- */
+  /* ================= INITIALIZATION ================= */
 
   function initialize() {
     loadChats();
@@ -1656,14 +1644,12 @@
       speechSynthesis.onvoiceschanged = loadVoices;
     }
 
-    console.info(
-      `NEXUS AI Frontend ${VERSION} initialized successfully.`
-    );
+    console.info(`NEXUS AI Frontend ${VERSION} initialized.`);
   }
 
   initialize();
 
-  /* -------------------- PUBLIC INTERFACE -------------------- */
+  /* ================= PUBLIC INTERFACE ================= */
 
   window.Samantha = {
     version: VERSION,
