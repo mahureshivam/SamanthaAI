@@ -1,15 +1,22 @@
 
 "use strict";
 
-/* =========================================================
-   NEXUS AI — PERSONAL INTELLIGENCE
-   Frontend Engine | Hindi First | Hybrid AI
-   Version 3.3.0
-========================================================= */
+/* ============================================================
+   NEXUS AI — PERSONAL INTELLIGENCE PLATFORM
+   FRONTEND ENGINE V6.1
+   Hindi First | Hybrid AI | Multimodal | Diagnostics
+   Compatible with NEXUS Backend V6.0
+============================================================ */
 
 (() => {
-  const VERSION = "3.3.0";
+  const VERSION = "6.1.0";
   const API_URL = "/api/chat";
+
+  if (window.__NEXUS_V61_INITIALIZED__) {
+    console.warn("NEXUS V6.1 already initialized.");
+    return;
+  }
+  window.__NEXUS_V61_INITIALIZED__ = true;
 
   const LIMITS = {
     message: 10000,
@@ -25,7 +32,8 @@
     pdfText: 20000,
     documentText: 12000,
     totalContext: 30000,
-    requestTimeout: 60000
+    requestTimeout: 60000,
+    memoryChars: 6000
   };
 
   const KEYS = {
@@ -35,7 +43,8 @@
     settings: "sam_settings_v2",
     legacyProvider: "sam_provider",
     legacyAccess: "sam_access",
-    legacyMemory: "sam_memory"
+    legacyMemory: "sam_memory",
+    feedback: "nexus_feedback_v1"
   };
 
   const DEFAULT_SETTINGS = {
@@ -70,9 +79,22 @@
   let speechRecognition = null;
   let speechVoices = [];
   let mathQueue = Promise.resolve();
-  let toastTimer;
+  let toastTimer = null;
+  let lastRequestMetrics = null;
 
-  /* ================= STORAGE ================= */
+  /* ============================================================
+     SECURITY & STORAGE
+  ============================================================ */
+
+  function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    })[char]);
+  }
 
   function safeRead(key, fallback) {
     try {
@@ -88,10 +110,49 @@
       localStorage.setItem(key, JSON.stringify(value));
       return true;
     } catch (error) {
-      console.warn("Storage error:", error);
-      showToast("Storage भर गया है।");
+      console.warn("NEXUS storage error:", error);
+      showToast("Storage भर गया है या उपलब्ध नहीं है।");
       return false;
     }
+  }
+
+  function cleanText(value, max = 300) {
+    return String(value ?? "").slice(0, max);
+  }
+
+  function cleanDiagnostics(data) {
+    if (!data || typeof data !== "object") return null;
+
+    const safe = {
+      nexusVersion: cleanText(data.nexusVersion || "Unknown", 40),
+      taskType: cleanText(data.taskType || "Unknown", 40),
+      provider: cleanText(data.provider || "Unknown", 40),
+      model: cleanText(data.model || "Unknown", 100),
+      selfEvaluated: data.selfEvaluated === true,
+      reviewApplied: data.reviewApplied === true,
+      reviewStatus: cleanText(data.reviewStatus || "unknown", 40),
+      verificationStatus: cleanText(
+        data.verificationStatus || "unknown", 60
+      ),
+      fallbackUsed: data.fallbackUsed === true,
+      clientLatencyMs: Number.isFinite(data.clientLatencyMs)
+        ? Math.max(0, Math.round(data.clientLatencyMs))
+        : null,
+      diagnostics: []
+    };
+
+    if (Array.isArray(data.diagnostics)) {
+      safe.diagnostics = data.diagnostics.slice(0, 10).map(item => ({
+        provider: cleanText(item?.provider, 40),
+        code: cleanText(item?.code, 100),
+        status: Number.isFinite(Number(item?.status))
+          ? Number(item.status)
+          : 0,
+        retryable: item?.retryable === true
+      }));
+    }
+
+    return safe;
   }
 
   function loadSettings() {
@@ -137,7 +198,7 @@
   }
 
   function saveMemory(value) {
-    memory = String(value || "").slice(0, 6000);
+    memory = String(value || "").slice(0, LIMITS.memoryChars);
 
     try {
       localStorage.setItem(KEYS.memory, memory);
@@ -147,6 +208,15 @@
       showToast("Memory save नहीं हो पाई।");
       return false;
     }
+  }
+
+  /* ============================================================
+     CHAT STORAGE & MANAGEMENT
+  ============================================================ */
+
+  function makeId() {
+    return Date.now().toString(36) +
+      Math.random().toString(36).slice(2, 9);
   }
 
   function loadChats() {
@@ -186,9 +256,15 @@
         .slice(-LIMITS.historyMessages)
         .map(message => ({
           role: message.role,
-          content: String(message.content || "").slice(0, LIMITS.message),
+          content: cleanText(message.content, LIMITS.message),
           displayText: message.displayText
-            ? String(message.displayText).slice(0, LIMITS.message)
+            ? cleanText(message.displayText, LIMITS.message)
+            : undefined,
+          diagnostics: message.diagnostics
+            ? cleanDiagnostics(message.diagnostics)
+            : undefined,
+          feedback: ["positive", "negative"].includes(message.feedback)
+            ? message.feedback
             : undefined,
           time: message.time || Date.now()
         }));
@@ -202,19 +278,11 @@
     }
 
     chats = trimmed;
-
     safeWrite(KEYS.chats, chats);
 
     try {
       localStorage.setItem(KEYS.active, activeChatId || "");
     } catch (_) {}
-  }
-
-  /* ================= CHAT MANAGEMENT ================= */
-
-  function makeId() {
-    return Date.now().toString(36) +
-      Math.random().toString(36).slice(2, 9);
   }
 
   function createNewChat(render = true) {
@@ -278,9 +346,7 @@
     const item = chats.find(chatItem => chatItem.id === id);
     if (!item) return;
 
-    item.title = String(title || "").trim().slice(0, 70) ||
-      "नई बातचीत";
-
+    item.title = cleanText(title.trim(), 70) || "नई बातचीत";
     saveChats();
     renderHistory();
   }
@@ -291,23 +357,81 @@
     const first = item.messages[0];
 
     if (first.role === "user") {
-      item.title = String(first.displayText || first.content)
-        .replace(/\s+/g, " ")
-        .slice(0, 45) || "नई बातचीत";
+      item.title = cleanText(
+        String(first.displayText || first.content)
+          .replace(/\s+/g, " "),
+        45
+      ) || "नई बातचीत";
     }
   }
 
-  /* ================= MARKDOWN ================= */
+  /* ============================================================
+     EXPORT & BACKUP
+  ============================================================ */
 
-  function escapeHTML(value) {
-    return String(value).replace(/[&<>"']/g, char => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;"
-    })[char]);
+  function downloadFile(filename, content, mime = "text/plain") {
+    try {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast("Export तैयार है।");
+    } catch (error) {
+      console.error(error);
+      showToast("Export नहीं हो पाया।");
+    }
   }
+
+  function exportChat(format = "markdown") {
+    const item = getActiveChat();
+    if (!item) return showToast("कोई active chat नहीं है।");
+
+    const safeTitle = item.title.replace(/[^\w\u0900-\u097F-]/g, "_");
+
+    if (format === "json") {
+      downloadFile(
+        `NEXUS-${safeTitle}.json`,
+        JSON.stringify(item, null, 2),
+        "application/json"
+      );
+      return;
+    }
+
+    const content = item.messages.map(message => {
+      const role = message.role === "user" ? "You" : "NEXUS AI";
+      return `## ${role}\n\n${message.content || ""}`;
+    }).join("\n\n---\n\n");
+
+    downloadFile(
+      `NEXUS-${safeTitle}.md`,
+      `# ${item.title}\n\n${content}`,
+      "text/markdown"
+    );
+  }
+
+  function exportAllChats() {
+    downloadFile(
+      "NEXUS-Conversation-Backup.json",
+      JSON.stringify({
+        application: "NEXUS AI",
+        exportVersion: VERSION,
+        exportedAt: new Date().toISOString(),
+        chats
+      }, null, 2),
+      "application/json"
+    );
+  }
+
+  /* ============================================================
+     MARKDOWN RENDERING
+  ============================================================ */
 
   function safeURL(url) {
     try {
@@ -350,12 +474,10 @@
     value = value.replace(/_(.+?)_/g, "<em>$1</em>");
     value = value.replace(/~~(.+?)~~/g, "<del>$1</del>");
 
-    value = value.replace(
+    return value.replace(
       /@@INLINECODE(\d+)@@/g,
       (_, index) => codeBlocks[Number(index)] || ""
     );
-
-    return value;
   }
 
   function renderMarkdown(source) {
@@ -383,9 +505,8 @@
       return `@@BLOCK${index}@@`;
     });
 
-    const lines = text.split("\n");
     const output = [];
-
+    const lines = text.split("\n");
     let inList = false;
     let listType = "";
     let inQuote = false;
@@ -423,7 +544,6 @@
       if (heading) {
         closeList();
         closeQuote();
-
         const level = heading[1].length;
         output.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
         continue;
@@ -454,7 +574,6 @@
 
       if (list) {
         closeQuote();
-
         const type = /^\d/.test(list[1]) ? "ol" : "ul";
 
         if (!inList || type !== listType) {
@@ -482,7 +601,259 @@
     );
   }
 
-  /* ================= MESSAGE RENDERING ================= */
+  /* ============================================================
+     DYNAMIC DIAGNOSTICS DESIGN
+  ============================================================ */
+
+  function installDiagnosticsStyles() {
+    if ($("nexusV61Styles")) return;
+
+    const style = document.createElement("style");
+    style.id = "nexusV61Styles";
+
+    style.textContent = `
+      .nexus-diagnostics {
+        margin-top: 12px;
+        padding: 11px 13px;
+        border: 1px solid rgba(54,217,255,.23);
+        border-radius: 13px;
+        background: rgba(10,20,38,.78);
+        font-size: 12px;
+      }
+
+      .nexus-diagnostics summary {
+        cursor: pointer;
+        color: #36d9ff;
+        font-weight: 650;
+        list-style-position: inside;
+      }
+
+      .nexus-diagnostics-content { margin-top: 12px; }
+
+      .nexus-diagnostic-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 0;
+        border-bottom: 1px solid rgba(255,255,255,.07);
+      }
+
+      .nexus-diagnostic-row span { color: #9baac4; }
+
+      .nexus-diagnostic-row strong {
+        text-align: right;
+        overflow-wrap: anywhere;
+        color: #e5f4ff;
+      }
+
+      .nexus-diagnostic-error {
+        padding: 8px;
+        margin-top: 6px;
+        border-radius: 7px;
+        background: rgba(255,101,122,.09);
+        color: #ffb7c2;
+        overflow-wrap: anywhere;
+      }
+
+      .nexus-diagnostic-note {
+        color: #aabbd1;
+        line-height: 1.5;
+        margin-top: 10px;
+      }
+
+      .nexus-message-tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+        margin-top: 8px;
+      }
+
+      .nexus-message-tools button {
+        font-size: 11px;
+        padding: 5px 9px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+
+      .nexus-tools-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px 0;
+      }
+
+      .nexus-tools-bar button {
+        padding: 7px 10px;
+        border-radius: 9px;
+        cursor: pointer;
+      }
+
+      .nexus-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 9px;
+        border-radius: 20px;
+        font-size: 11px;
+        background: rgba(54,217,255,.1);
+        color: #36d9ff;
+      }
+
+      .nexus-feedback-active {
+        border-color: #36d9ff !important;
+        color: #36d9ff !important;
+      }
+
+      .nexus-diagnostics button {
+        cursor: pointer;
+      }
+
+      @media (max-width: 480px) {
+        .nexus-diagnostic-row {
+          align-items: flex-start;
+        }
+        .nexus-diagnostic-row strong {
+          max-width: 58%;
+        }
+      }
+    `;
+
+    document.head.appendChild(style);
+  }
+
+  function addDiagnosticsUI(wrapper, metadata) {
+    if (!metadata) return;
+
+    const details = document.createElement("details");
+    details.className = "nexus-diagnostics";
+
+    const summary = document.createElement("summary");
+    summary.textContent = "⚙ System Diagnostics";
+
+    const panel = document.createElement("div");
+    panel.className = "nexus-diagnostics-content";
+
+    const fields = [
+      ["Backend Version", metadata.nexusVersion],
+      ["Task Type", metadata.taskType],
+      ["Provider", metadata.provider],
+      ["Model", metadata.model],
+      ["Self Evaluation", metadata.selfEvaluated ? "Completed" : "Not completed"],
+      ["Review Applied", metadata.reviewApplied ? "Yes" : "No"],
+      ["Review Status", metadata.reviewStatus],
+      ["External Verification", metadata.verificationStatus],
+      ["Fallback Used", metadata.fallbackUsed ? "Yes" : "No"]
+    ];
+
+    if (metadata.clientLatencyMs !== null) {
+      fields.push(["Client Latency", `${metadata.clientLatencyMs} ms`]);
+    }
+
+    fields.forEach(([label, value]) => {
+      const row = document.createElement("div");
+      row.className = "nexus-diagnostic-row";
+
+      const name = document.createElement("span");
+      name.textContent = label;
+
+      const result = document.createElement("strong");
+      result.textContent = String(value);
+
+      row.append(name, result);
+      panel.appendChild(row);
+    });
+
+    if (metadata.diagnostics.length) {
+      const heading = document.createElement("p");
+      heading.textContent = "Provider Diagnostics";
+      panel.appendChild(heading);
+
+      metadata.diagnostics.forEach(item => {
+        const line = document.createElement("div");
+        line.className = "nexus-diagnostic-error";
+        line.textContent =
+          `${item.provider}: ${item.code} | HTTP ${item.status} | Retry: ${item.retryable ? "Yes" : "No"}`;
+        panel.appendChild(line);
+      });
+    }
+
+    const note = document.createElement("p");
+    note.className = "nexus-diagnostic-note";
+    note.textContent =
+      "Self-review एक AI आधारित दूसरी जाँच है। External verification का अर्थ स्वतंत्र बाहरी स्रोतों से पुष्टि है।";
+    panel.appendChild(note);
+
+    details.append(summary, panel);
+    wrapper.appendChild(details);
+  }
+
+  /* ============================================================
+     TOAST & COPY
+  ============================================================ */
+
+  function showToast(message) {
+    let toast = $("samToast");
+
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "samToast";
+      toast.className = "sam-toast";
+
+      Object.assign(toast.style, {
+        position: "fixed",
+        bottom: "90px",
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: "99999",
+        padding: "11px 18px",
+        borderRadius: "12px",
+        background: "#18243b",
+        color: "#fff",
+        fontSize: "14px",
+        boxShadow: "0 5px 25px #0008",
+        maxWidth: "90%",
+        textAlign: "center"
+      });
+
+      document.body.appendChild(toast);
+    }
+
+    toast.textContent = message;
+    toast.style.display = "block";
+
+    clearTimeout(toastTimer);
+
+    toastTimer = setTimeout(() => {
+      toast.style.display = "none";
+    }, 2600);
+  }
+
+  async function copyText(value) {
+    const text = String(value || "");
+
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("कॉपी हो गया।");
+    } catch (_) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+
+      try {
+        document.execCommand("copy");
+        showToast("कॉपी हो गया।");
+      } catch (_) {
+        showToast("Copy नहीं हो पाया।");
+      }
+
+      area.remove();
+    }
+  }
+
+  /* ============================================================
+     MESSAGE RENDERING
+  ============================================================ */
 
   function renderChat() {
     const item = getActiveChat();
@@ -499,7 +870,10 @@
       addMessageElement(
         message.role,
         message.displayText || message.content,
-        false
+        false,
+        [],
+        message.diagnostics,
+        message.feedback
       );
     });
 
@@ -507,7 +881,14 @@
     typesetMath(chat);
   }
 
-  function addMessageElement(role, content, shouldScroll = true, imageFiles = []) {
+  function addMessageElement(
+    role,
+    content,
+    shouldScroll = true,
+    imageFiles = [],
+    diagnostics = null,
+    feedback = null
+  ) {
     const wrapper = document.createElement("div");
 
     wrapper.className =
@@ -571,7 +952,7 @@
 
     if (role !== "user") {
       const actions = document.createElement("div");
-      actions.className = "message-actions";
+      actions.className = "message-actions nexus-message-tools";
 
       const copy = document.createElement("button");
       copy.type = "button";
@@ -580,7 +961,27 @@
       copy.addEventListener("click", () => copyText(content));
 
       actions.appendChild(copy);
+
+      const up = document.createElement("button");
+      up.type = "button";
+      up.textContent = "👍";
+      up.title = "Helpful response";
+      if (feedback === "positive") up.classList.add("nexus-feedback-active");
+
+      up.addEventListener("click", () => saveFeedback(content, "positive", up, down));
+
+      const down = document.createElement("button");
+      down.type = "button";
+      down.textContent = "👎";
+      down.title = "Needs improvement";
+      if (feedback === "negative") down.classList.add("nexus-feedback-active");
+
+      down.addEventListener("click", () => saveFeedback(content, "negative", up, down));
+
+      actions.append(up, down);
       wrapper.appendChild(actions);
+
+      if (diagnostics) addDiagnosticsUI(wrapper, diagnostics);
     }
 
     chat.appendChild(wrapper);
@@ -589,6 +990,25 @@
     if (role !== "user") typesetMath(wrapper);
 
     return wrapper;
+  }
+
+  function saveFeedback(content, value, up, down) {
+    const item = getActiveChat();
+    if (!item) return;
+
+    const message = [...item.messages].reverse().find(
+      entry => entry.role === "assistant" && entry.content === content
+    );
+
+    if (!message) return;
+
+    message.feedback = value;
+    saveChats();
+
+    up.classList.toggle("nexus-feedback-active", value === "positive");
+    down.classList.toggle("nexus-feedback-active", value === "negative");
+
+    showToast("Feedback इस device पर सुरक्षित हुआ।");
   }
 
   function scrollToBottom() {
@@ -607,69 +1027,9 @@
     return mathQueue;
   }
 
-  /* ================= TOAST & COPY ================= */
-
-  function showToast(message) {
-    let toast = $("samToast");
-
-    if (!toast) {
-      toast = document.createElement("div");
-      toast.id = "samToast";
-      toast.className = "sam-toast";
-
-      Object.assign(toast.style, {
-        position: "fixed",
-        bottom: "90px",
-        left: "50%",
-        transform: "translateX(-50%)",
-        zIndex: "99999",
-        padding: "11px 18px",
-        borderRadius: "12px",
-        background: "#18243b",
-        color: "#fff",
-        fontSize: "14px",
-        boxShadow: "0 5px 25px #0008",
-        maxWidth: "90%",
-        textAlign: "center"
-      });
-
-      document.body.appendChild(toast);
-    }
-
-    toast.textContent = message;
-    toast.style.display = "block";
-
-    clearTimeout(toastTimer);
-
-    toastTimer = setTimeout(() => {
-      toast.style.display = "none";
-    }, 2600);
-  }
-
-  async function copyText(value) {
-    const text = String(value || "");
-
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast("कॉपी हो गया।");
-    } catch (_) {
-      const area = document.createElement("textarea");
-      area.value = text;
-      document.body.appendChild(area);
-      area.select();
-
-      try {
-        document.execCommand("copy");
-        showToast("कॉपी हो गया।");
-      } catch (_) {
-        showToast("Copy नहीं हो पाया।");
-      }
-
-      area.remove();
-    }
-  }
-
-  /* ================= ATTACHMENTS ================= */
+  /* ============================================================
+     ATTACHMENTS
+  ============================================================ */
 
   function getFileInput() {
     return $("fileInput") ||
@@ -809,7 +1169,6 @@
     }).promise;
 
     const totalPages = Math.min(pdf.numPages, LIMITS.pdfPages);
-
     let result = "";
     let truncated = pdf.numPages > LIMITS.pdfPages;
 
@@ -869,7 +1228,6 @@
 
   async function handleFiles(files) {
     const selected = Array.from(files || []);
-
     if (!selected.length) return;
 
     if (pendingFiles.length + selected.length > LIMITS.fileCount) {
@@ -943,7 +1301,9 @@
     };
   }
 
-  /* ================= GENERATION ================= */
+  /* ============================================================
+     GENERATION CONTROLS
+  ============================================================ */
 
   function createStopButton() {
     let button = $("stopGenerationBtn");
@@ -998,7 +1358,9 @@
     showToast("Generation रोक दी गई।");
   }
 
-  /* ================= API ENGINE ================= */
+  /* ============================================================
+     API ENGINE & LIVE DIAGNOSTICS
+  ============================================================ */
 
   function buildConversation(item) {
     return item.messages
@@ -1013,6 +1375,8 @@
     const controller = new AbortController();
     activeController = controller;
 
+    const startedAt = Date.now();
+
     const timeout = setTimeout(
       () => controller.abort(),
       LIMITS.requestTimeout
@@ -1026,8 +1390,7 @@
       const accessCode = String(settings.accessCode || "").trim();
 
       if (accessCode) {
-        if (/^[\x20-\x7E]*$/.test(accessCode)) {
-          // Must match X-Nexus-Access checked by chat.js
+        if (/^[\x20-\x7E]+$/.test(accessCode)) {
           headers["X-Nexus-Access"] = accessCode;
         } else {
           throw new Error(
@@ -1048,6 +1411,8 @@
         signal: controller.signal
       });
 
+      const latency = Date.now() - startedAt;
+
       if (!response.ok) {
         let message = `Server error (${response.status})`;
 
@@ -1059,7 +1424,10 @@
           }
         } catch (_) {}
 
-        throw new Error(message);
+        const error = new Error(message);
+        error.status = response.status;
+        error.latency = latency;
+        throw error;
       }
 
       const data = await response.json();
@@ -1072,7 +1440,16 @@
         throw new Error("AI से सही response नहीं मिला।");
       }
 
-      return data;
+      lastRequestMetrics = {
+        latencyMs: latency,
+        receivedAt: new Date().toISOString(),
+        online: navigator.onLine
+      };
+
+      return {
+        ...data,
+        clientLatencyMs: latency
+      };
 
     } catch (error) {
       if (controller.signal.aborted && error.name !== "AbortError") {
@@ -1090,7 +1467,9 @@
     }
   }
 
-  /* ================= SEND MESSAGE ================= */
+  /* ============================================================
+     SEND MESSAGE
+  ============================================================ */
 
   async function sendMessage(customText) {
     if (isGenerating) return;
@@ -1106,8 +1485,12 @@
       return;
     }
 
-    const item = getActiveChat() || createNewChat(false);
+    if (!navigator.onLine) {
+      showToast("Internet connection उपलब्ध नहीं है।");
+      return;
+    }
 
+    const item = getActiveChat() || createNewChat(false);
     const filesToProcess = [...pendingFiles];
 
     const userDisplay = messageText ||
@@ -1156,8 +1539,7 @@
 
     try {
       const prepared = await prepareAttachments(filesToProcess);
-
-      let conversation = buildConversation(item);
+      const conversation = buildConversation(item);
 
       if (prepared.documentText) {
         const last = conversation[conversation.length - 1];
@@ -1180,18 +1562,26 @@
       if (requestNumber !== generationId) return;
 
       const reply = data.reply.trim();
+      const metadata = cleanDiagnostics(data);
 
       placeholder.remove();
 
       item.messages.push({
         role: "assistant",
         content: reply,
+        diagnostics: metadata,
         time: Date.now()
       });
 
       item.updatedAt = Date.now();
 
-      addMessageElement("assistant", reply);
+      addMessageElement(
+        "assistant",
+        reply,
+        true,
+        [],
+        metadata
+      );
 
       saveChats();
       renderHistory();
@@ -1211,9 +1601,13 @@
       } else {
         console.error("NEXUS API:", error);
 
+        const message = error.status
+          ? `HTTP ${error.status}: ${error.message}`
+          : error.message || "Connection error";
+
         addMessageElement(
           "assistant",
-          `माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\n**समस्या:** ${error.message || "Connection error"}`
+          `माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\n**समस्या:** ${message}`
         );
       }
 
@@ -1224,7 +1618,9 @@
     }
   }
 
-  /* ================= HISTORY ================= */
+  /* ============================================================
+     HISTORY & SEARCH
+  ============================================================ */
 
   function renderHistory() {
     const target = $("historyList") || $("historyPanelContent");
@@ -1232,10 +1628,19 @@
 
     target.innerHTML = "";
 
-    const searchValue = ($("historySearch")?.value || "").toLowerCase();
+    const searchValue = ($("historySearch")?.value || "")
+      .toLowerCase().trim();
 
     chats.forEach(item => {
-      if (!item.title.toLowerCase().includes(searchValue)) return;
+      const matches = !searchValue ||
+        item.title.toLowerCase().includes(searchValue) ||
+        item.messages.some(message =>
+          String(message.content || "")
+            .toLowerCase()
+            .includes(searchValue)
+        );
+
+      if (!matches) return;
 
       const row = document.createElement("div");
       row.className = "history-item";
@@ -1272,9 +1677,47 @@
       row.append(title, rename, remove);
       target.appendChild(row);
     });
+
+    installHistoryTools(target);
   }
 
-  /* ================= DRAWER ================= */
+  function installHistoryTools(target) {
+    const parent = target.parentElement;
+    if (!parent) return;
+
+    let bar = $("nexusHistoryTools");
+
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "nexusHistoryTools";
+      bar.className = "nexus-tools-bar";
+
+      const currentButton = document.createElement("button");
+      currentButton.type = "button";
+      currentButton.textContent = "Export Current Chat";
+      currentButton.addEventListener("click", () => exportChat("markdown"));
+
+      const jsonButton = document.createElement("button");
+      jsonButton.type = "button";
+      jsonButton.textContent = "Export JSON";
+      jsonButton.addEventListener("click", () => exportChat("json"));
+
+      const backupButton = document.createElement("button");
+      backupButton.type = "button";
+      backupButton.textContent = "Backup All Chats";
+      backupButton.addEventListener("click", exportAllChats);
+
+      bar.append(currentButton, jsonButton, backupButton);
+    }
+
+    if (bar.parentElement !== parent) {
+      parent.insertBefore(bar, target);
+    }
+  }
+
+  /* ============================================================
+     DRAWER
+  ============================================================ */
 
   function openDrawer() {
     $("drawer")?.classList.add("open");
@@ -1286,18 +1729,15 @@
     $("drawerOverlay")?.classList.remove("show");
   }
 
-  /* ================= SETTINGS ================= */
+  /* ============================================================
+     SETTINGS
+  ============================================================ */
 
   function openSettings() {
     const dialog = $("settingsDialog");
 
-    if ($("provider")) {
-      $("provider").value = settings.provider;
-    }
-
-    if ($("accessCode")) {
-      $("accessCode").value = settings.accessCode;
-    }
+    if ($("provider")) $("provider").value = settings.provider;
+    if ($("accessCode")) $("accessCode").value = settings.accessCode;
 
     if ($("memoryToggle")) {
       $("memoryToggle").checked = settings.personalMemory !== false;
@@ -1326,7 +1766,14 @@
     }
 
     if ($("accessCode")) {
-      settings.accessCode = $("accessCode").value.trim();
+      const accessCode = $("accessCode").value.trim();
+
+      if (accessCode && !/^[\x20-\x7E]+$/.test(accessCode)) {
+        showToast("Access Code में केवल English characters और symbols इस्तेमाल करें।");
+        return;
+      }
+
+      settings.accessCode = accessCode;
     }
 
     if ($("memoryToggle")) {
@@ -1355,14 +1802,14 @@
     $("settingsDialog")?.close();
   }
 
-  /* ================= PERSONAL MEMORY ================= */
+  /* ============================================================
+     PERSONAL MEMORY
+  ============================================================ */
 
   function openMemory() {
     const dialog = $("memoryDialog");
 
-    if ($("memoryText")) {
-      $("memoryText").value = memory;
-    }
+    if ($("memoryText")) $("memoryText").value = memory;
 
     if (dialog?.showModal) {
       if (!dialog.open) dialog.showModal();
@@ -1381,7 +1828,9 @@
     }
   }
 
-  /* ================= VOICE INPUT ================= */
+  /* ============================================================
+     VOICE INPUT
+  ============================================================ */
 
   function initVoiceInput() {
     const SpeechRecognition =
@@ -1389,7 +1838,6 @@
       window.webkitSpeechRecognition;
 
     const voiceBtn = $("voiceBtn") || $("micBtn");
-
     if (!voiceBtn) return;
 
     if (!SpeechRecognition) {
@@ -1432,7 +1880,9 @@
     });
   }
 
-  /* ================= VOICE RESPONSE ================= */
+  /* ============================================================
+     VOICE RESPONSE
+  ============================================================ */
 
   function loadVoices() {
     if (!window.speechSynthesis) return;
@@ -1444,13 +1894,13 @@
 
     speechSynthesis.cancel();
 
-    const cleanText = String(text || "")
+    const clean = String(text || "")
       .replace(/```[\s\S]*?```/g, " code ")
       .replace(/https?:\/\/\S+/g, "")
       .replace(/[*#`$]/g, "")
       .slice(0, 4000);
 
-    const utterance = new SpeechSynthesisUtterance(cleanText);
+    const utterance = new SpeechSynthesisUtterance(clean);
 
     utterance.lang = "hi-IN";
     utterance.rate = 0.95;
@@ -1465,7 +1915,59 @@
     speechSynthesis.speak(utterance);
   }
 
-  /* ================= EVENT LISTENERS ================= */
+  /* ============================================================
+     LIVE CLIENT STATUS
+  ============================================================ */
+
+  function getClientStatus() {
+    return {
+      frontendVersion: VERSION,
+      online: navigator.onLine,
+      providerPreference: settings.provider,
+      memoryEnabled: settings.personalMemory !== false,
+      historyEnabled: settings.saveHistory,
+      voiceResponse: settings.voiceResponse,
+      chatCount: chats.length,
+      activeChat: activeChatId,
+      pendingAttachments: pendingFiles.length,
+      generating: isGenerating,
+      lastRequest: lastRequestMetrics
+    };
+  }
+
+  function showClientStatus() {
+    const status = getClientStatus();
+
+    const message = [
+      `NEXUS Frontend: ${status.frontendVersion}`,
+      `Network: ${status.online ? "Online" : "Offline"}`,
+      `Provider preference: ${status.providerPreference}`,
+      `Memory: ${status.memoryEnabled ? "Enabled" : "Disabled"}`,
+      `History: ${status.historyEnabled ? "Enabled" : "Disabled"}`,
+      `Chats: ${status.chatCount}`,
+      `Pending files: ${status.pendingAttachments}`,
+      `Generating: ${status.generating ? "Yes" : "No"}`,
+      status.lastRequest
+        ? `Last latency: ${status.lastRequest.latencyMs} ms`
+        : "Last request: Not available"
+    ].join("\n");
+
+    showToast("Client diagnostics तैयार हैं।");
+    copyText(message);
+    return status;
+  }
+
+  window.addEventListener("online", () => {
+    showToast("Internet connection वापस आ गया।");
+  });
+
+  window.addEventListener("offline", () => {
+    showToast("Internet connection चला गया।");
+  });
+
+  /* ============================================================
+     EVENT LISTENERS
+  ============================================================ */
 
   sendBtn.addEventListener("click", () => sendMessage());
 
@@ -1553,7 +2055,6 @@
 
   $("settingsBtn")?.addEventListener("click", openSettings);
   $("openSettingsBtn")?.addEventListener("click", openSettings);
-
   $("saveSettingsBtn")?.addEventListener("click", saveSettingsFromUI);
 
   $("closeSettings")?.addEventListener("click", () => {
@@ -1573,9 +2074,7 @@
 
     saveMemory("");
 
-    if ($("memoryText")) {
-      $("memoryText").value = "";
-    }
+    if ($("memoryText")) $("memoryText").value = "";
 
     showToast("Memory साफ हो गई।");
   });
@@ -1591,7 +2090,9 @@
     fileInput?.click();
   });
 
-  /* ================= STARTER PROMPTS ================= */
+  /* ============================================================
+     STARTER PROMPTS
+  ============================================================ */
 
   document.querySelectorAll(
     ".prompt-card, .suggestion-card, [data-prompt]"
@@ -1606,7 +2107,9 @@
     });
   });
 
-  /* ================= PULL-UP NEW CHAT ================= */
+  /* ============================================================
+     PULL-UP NEW CHAT
+  ============================================================ */
 
   let touchStartY = 0;
   let touchStartX = 0;
@@ -1638,7 +2141,9 @@
     }
   }, { passive: true });
 
-  /* ================= SERVICE WORKER ================= */
+  /* ============================================================
+     SERVICE WORKER
+  ============================================================ */
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
@@ -1649,7 +2154,9 @@
     });
   }
 
-  /* ================= KEYBOARD SHORTCUTS ================= */
+  /* ============================================================
+     KEYBOARD SHORTCUTS
+  ============================================================ */
 
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
@@ -1661,11 +2168,22 @@
       event.preventDefault();
       input.focus();
     }
+
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === "n"
+    ) {
+      event.preventDefault();
+      if (!isGenerating) createNewChat();
+    }
   });
 
-  /* ================= INITIALIZATION ================= */
+  /* ============================================================
+     INITIALIZATION
+  ============================================================ */
 
   function initialize() {
+    installDiagnosticsStyles();
     loadChats();
     renderChat();
     renderHistory();
@@ -1677,11 +2195,14 @@
     }
 
     console.info(`NEXUS AI Frontend ${VERSION} initialized.`);
+    console.info("Client diagnostics:", getClientStatus());
   }
 
   initialize();
 
-  /* ================= PUBLIC INTERFACE ================= */
+  /* ============================================================
+     PUBLIC INTERFACE
+  ============================================================ */
 
   window.Nexus = {
     version: VERSION,
@@ -1696,10 +2217,14 @@
     saveMemory,
     speak,
     copyText,
-    showToast
+    showToast,
+    exportChat,
+    exportAllChats,
+    getClientStatus,
+    showClientStatus,
+    getDiagnostics: getClientStatus
   };
 
-  // Backward compatibility with older Samantha integrations.
   window.Samantha = window.Nexus;
 
 })();
