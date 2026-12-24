@@ -1,21 +1,29 @@
 
 "use strict";
 
-/* =====================================================
-   NEXUS AI — LIVE VOICE ENGINE
-   Version: 1.0.0
-   Provider: Google Gemini 4 Live
-   Free-tier legacy BidiGenerateContent
-   Hindi + English + Hinglish
-===================================================== */
+/* =========================================================
+   NEXUS AI — LIVE VOICE ENGINE V2.0
+   Google Gemini Live | Hindi + English + Hinglish
+   Secure Ephemeral Token | Mobile Audio Support
+========================================================= */
 
 (() => {
+  const VERSION = "2.0.0";
   const MODEL = "models/gemini-4-live";
   const TOKEN_URL = "/api/voice-token";
+
   const WS_URL =
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
 
-  const $ = (id) => document.getElementById(id);
+  const SYSTEM_INSTRUCTION =
+    "You are NEXUS AI, a natural Hindi-first personal voice assistant. " +
+    "Speak naturally in Hindi, English, or Hinglish according to the user's language. " +
+    "Use a warm, friendly, feminine-sounding voice. " +
+    "Keep replies conversational and concise. " +
+    "Understand interruptions and allow natural turn-taking. " +
+    "Do not claim to access the user's app memory or chat history unless provided.";
+
+  const $ = id => document.getElementById(id);
 
   const dialog = $("liveVoiceDialog");
   const orb = $("liveVoiceOrb");
@@ -31,7 +39,7 @@
     !dialog || !orb || !status || !transcript ||
     !startBtn || !muteBtn || !endBtn || !closeBtn
   ) {
-    console.warn("NEXUS Live Voice: Required HTML elements missing.");
+    console.error("NEXUS Live Voice: Required elements missing.");
     return;
   }
 
@@ -40,17 +48,27 @@
   let audioContext = null;
   let microphoneSource = null;
   let processor = null;
-  let muted = false;
+  let silentGain = null;
+
   let connected = false;
   let setupReady = false;
+  let muted = false;
   let starting = false;
+
   let nextPlaybackTime = 0;
   let playbackSources = [];
-  let currentTranscript = "";
+
   let sessionNumber = 0;
+  let connectionTimer = null;
+
+  let userText = "";
+  let nexusText = "";
+
+  /* ---------------- STATUS ---------------- */
 
   function setStatus(message, state = "") {
     status.textContent = message;
+
     orb.classList.remove(
       "is-listening",
       "is-speaking",
@@ -67,21 +85,34 @@
     transcript.scrollTop = transcript.scrollHeight;
   }
 
-  function addTranscript(label, text) {
-    if (!text) return;
+  function renderTranscript() {
+    const lines = [];
 
-    const line = label + ": " + text;
-    const previous = transcript.textContent || "";
-
-    if (
-      previous.includes("आपकी बातचीत यहाँ दिखाई देगी") ||
-      previous.includes("Your conversation will appear here")
-    ) {
-      showTranscript(line);
-    } else {
-      showTranscript(previous + "\n\n" + line);
+    if (userText.trim()) {
+      lines.push("आप: " + userText.trim());
     }
+
+    if (nexusText.trim()) {
+      lines.push("NEXUS: " + nexusText.trim());
+    }
+
+    showTranscript(
+      lines.join("\n\n") ||
+      "आपकी बातचीत यहाँ दिखाई देगी।"
+    );
   }
+
+  function addUserText(value) {
+    userText += value;
+    renderTranscript();
+  }
+
+  function addNexusText(value) {
+    nexusText += value;
+    renderTranscript();
+  }
+
+  /* ---------------- ACCESS CODE ---------------- */
 
   function getAccessCode() {
     try {
@@ -99,6 +130,21 @@
     }
   }
 
+  /* ---------------- BASE64 ---------------- */
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const size = 0x8000;
+
+    for (let i = 0; i < bytes.length; i += size) {
+      binary += String.fromCharCode(
+        ...bytes.subarray(i, i + size)
+      );
+    }
+
+    return btoa(binary);
+  }
+
   function base64ToBytes(base64) {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
@@ -110,31 +156,20 @@
     return bytes;
   }
 
-  function bytesToBase64(bytes) {
-    let binary = "";
-    const chunkSize = 0x8000;
+  /* ---------------- PCM CONVERSION ---------------- */
 
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(
-        ...bytes.subarray(i, i + chunkSize)
-      );
-    }
+  function floatToPCM16(input) {
+    const output = new Int16Array(input.length);
 
-    return btoa(binary);
-  }
+    for (let i = 0; i < input.length; i++) {
+      const sample = Math.max(-1, Math.min(1, input[i]));
 
-  function floatToPCM16(floatData) {
-    const pcm = new Int16Array(floatData.length);
-
-    for (let i = 0; i < floatData.length; i++) {
-      const sample = Math.max(-1, Math.min(1, floatData[i]));
-
-      pcm[i] = sample < 0
+      output[i] = sample < 0
         ? sample * 32768
         : sample * 32767;
     }
 
-    return pcm;
+    return output;
   }
 
   function resampleTo16k(input, inputRate) {
@@ -143,10 +178,11 @@
     }
 
     const ratio = inputRate / 16000;
-    const outputLength = Math.floor(input.length / ratio);
-    const output = new Float32Array(outputLength);
+    const length = Math.floor(input.length / ratio);
 
-    for (let i = 0; i < outputLength; i++) {
+    const output = new Float32Array(length);
+
+    for (let i = 0; i < length; i++) {
       const position = i * ratio;
       const left = Math.floor(position);
       const right = Math.min(left + 1, input.length - 1);
@@ -160,13 +196,20 @@
     return output;
   }
 
+  /* ---------------- WEBSOCKET ---------------- */
+
   function sendMessage(data) {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       return false;
     }
 
-    socket.send(JSON.stringify(data));
-    return true;
+    try {
+      socket.send(JSON.stringify(data));
+      return true;
+    } catch (error) {
+      console.error("NEXUS send error:", error);
+      return false;
+    }
   }
 
   async function getEphemeralToken() {
@@ -174,7 +217,7 @@
 
     if (!accessCode) {
       throw new Error(
-        "Settings में अपना NEXUS Access Code पहले सेव करें।"
+        "Settings में NEXUS Access Code सेव नहीं है।"
       );
     }
 
@@ -184,7 +227,9 @@
         "Content-Type": "application/json",
         "X-Nexus-Access": accessCode
       },
-      body: JSON.stringify({ purpose: "live-voice" })
+      body: JSON.stringify({
+        purpose: "live-voice"
+      })
     });
 
     const data = await response.json().catch(() => ({}));
@@ -193,15 +238,23 @@
       throw new Error(
         data.details ||
         data.error ||
-        "Live Voice token प्राप्त नहीं हुआ।"
+        "Google Live Token प्राप्त नहीं हुआ।"
       );
     }
+
+    console.log(
+      "NEXUS Token API:",
+      data.provider,
+      data.model
+    );
 
     return data.token;
   }
 
+  /* ---------------- AUDIO PLAYBACK ---------------- */
+
   function stopPlayback() {
-    playbackSources.forEach((source) => {
+    playbackSources.forEach(source => {
       try {
         source.stop();
       } catch {}
@@ -217,12 +270,14 @@
     try {
       const bytes = base64ToBytes(base64);
 
-      if (bytes.length <= 4) return;
+      if (bytes.length < 2 || bytes.length % 2 !== 0) {
+        return;
+      }
 
       const pcm = new Int16Array(
         bytes.buffer,
         bytes.byteOffset,
-        Math.floor(bytes.byteLength / 2)
+        bytes.byteLength / 2
       );
 
       const samples = new Float32Array(pcm.length);
@@ -240,61 +295,89 @@
       buffer.copyToChannel(samples, 0);
 
       const source = audioContext.createBufferSource();
+
       source.buffer = buffer;
       source.connect(audioContext.destination);
 
       const now = audioContext.currentTime;
 
       if (nextPlaybackTime < now) {
-        nextPlaybackTime = now + 0.04;
+        nextPlaybackTime = now + 0.03;
       }
 
       source.start(nextPlaybackTime);
+
       nextPlaybackTime += buffer.duration;
 
       playbackSources.push(source);
 
       source.onended = () => {
         playbackSources = playbackSources.filter(
-          (item) => item !== source
+          item => item !== source
         );
 
-        if (
-          playbackSources.length === 0 &&
-          connected
-        ) {
-          setStatus("आपकी बात सुन रही हूँ...", "listening");
+        if (playbackSources.length === 0 && connected) {
+          setStatus(
+            "आपकी बात सुन रही हूँ...",
+            muted ? "" : "listening"
+          );
         }
       };
 
       setStatus("NEXUS बोल रहा है...", "speaking");
+
     } catch (error) {
-      console.error("Audio playback error:", error);
+      console.error("NEXUS playback error:", error);
+      setStatus("Audio Playback Error: " + error.message, "error");
     }
   }
+
+  /* ---------------- SERVER MESSAGES ---------------- */
 
   function handleServerMessage(event) {
     let message;
 
     try {
       message = JSON.parse(event.data);
-    } catch {
+    } catch (error) {
+      console.warn("Unrecognized Google message:", event.data);
+      return;
+    }
+
+    console.log("NEXUS Google Event:", message);
+
+    if (message.error) {
+      const detail =
+        message.error.message ||
+        JSON.stringify(message.error);
+
+      setStatus("Google Error: " + detail, "error");
+      console.error("Google Live Error:", message.error);
+
       return;
     }
 
     if (message.setupComplete) {
+      clearTimeout(connectionTimer);
+      connectionTimer = null;
+
       setupReady = true;
-      setStatus("कनेक्ट हो गया — बोलना शुरू करें", "listening");
+      connected = true;
+
+      setStatus(
+        "कनेक्शन सफल — अब बोलिए...",
+        "listening"
+      );
+
+      console.log("NEXUS Live Setup Successful.");
+
       startMicrophone();
       return;
     }
 
-    if (message.error) {
-      const errorText =
-        message.error.message || "Google Live API error";
-
-      setStatus(errorText, "error");
-      console.error("NEXUS Live Voice:", message.error);
+    if (message.goAway) {
+      console.warn("Google Live session ending soon:", message.goAway);
+      setStatus("Voice Session समाप्त होने वाली है...");
       return;
     }
 
@@ -304,33 +387,44 @@
 
     if (server.interrupted) {
       stopPlayback();
-      setStatus("आपकी बात सुन रही हूँ...", "listening");
+
+      setStatus(
+        "आपकी बात सुन रही हूँ...",
+        muted ? "" : "listening"
+      );
     }
 
     if (server.inputTranscription?.text) {
-      currentTranscript = server.inputTranscription.text;
-      addTranscript("आप", currentTranscript);
+      addUserText(server.inputTranscription.text);
     }
 
     if (server.outputTranscription?.text) {
-      addTranscript("NEXUS", server.outputTranscription.text);
+      addNexusText(server.outputTranscription.text);
     }
 
     const parts = server.modelTurn?.parts || [];
 
     for (const part of parts) {
-      if (
-        part.inlineData?.data &&
-        part.inlineData.mimeType?.startsWith("audio/")
-      ) {
-        playPCM(part.inlineData.data);
+      const audio = part.inlineData || part.inline_data;
+
+      if (audio?.data) {
+        playPCM(audio.data);
       }
     }
 
-    if (server.turnComplete && playbackSources.length === 0) {
-      setStatus("आपकी बात सुन रही हूँ...", "listening");
+    if (server.turnComplete) {
+      console.log("NEXUS response turn complete.");
+
+      if (playbackSources.length === 0) {
+        setStatus(
+          "आपकी बात सुन रही हूँ...",
+          muted ? "" : "listening"
+        );
+      }
     }
   }
+
+  /* ---------------- MICROPHONE ---------------- */
 
   function startMicrophone() {
     if (
@@ -351,7 +445,10 @@
       1
     );
 
-    processor.onaudioprocess = (event) => {
+    silentGain = audioContext.createGain();
+    silentGain.gain.value = 0;
+
+    processor.onaudioprocess = event => {
       if (
         muted ||
         !connected ||
@@ -363,6 +460,7 @@
       }
 
       const input = event.inputBuffer.getChannelData(0);
+
       const resampled = resampleTo16k(
         input,
         audioContext.sampleRate
@@ -370,20 +468,28 @@
 
       const pcm = floatToPCM16(resampled);
 
+      const base64 = bytesToBase64(
+        new Uint8Array(pcm.buffer)
+      );
+
       sendMessage({
         realtimeInput: {
           mediaChunks: [{
             mimeType: "audio/pcm;rate=16000",
-            data: bytesToBase64(
-              new Uint8Array(pcm.buffer)
-            )
+            data: base64
           }]
         }
       });
     };
 
     microphoneSource.connect(processor);
-    processor.connect(audioContext.destination);
+    processor.connect(silentGain);
+    silentGain.connect(audioContext.destination);
+
+    console.log(
+      "NEXUS microphone active:",
+      audioContext.sampleRate
+    );
   }
 
   function stopMicrophone() {
@@ -397,145 +503,24 @@
       microphoneSource.disconnect();
       microphoneSource = null;
     }
-  }
 
-  async function startSession() {
-    if (starting || connected) return;
-
-    starting = true;
-    sessionNumber++;
-
-    const thisSession = sessionNumber;
-
-    startBtn.disabled = true;
-    setStatus("सुरक्षित कनेक्शन तैयार हो रहा है...");
-
-    showTranscript("आपकी बातचीत यहाँ दिखाई देगी।");
-
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error(
-          "इस browser में microphone access उपलब्ध नहीं है। HTTPS पर खोलें।"
-        );
-      }
-
-      const accessCode = getAccessCode();
-
-      if (!accessCode) {
-        throw new Error(
-          "पहले Settings में NEXUS Access Code सेव करें।"
-        );
-      }
-
-      mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-
-      if (thisSession !== sessionNumber) return;
-
-      const AudioContextClass =
-        window.AudioContext || window.webkitAudioContext;
-
-      audioContext = new AudioContextClass();
-
-      await audioContext.resume();
-
-      const token = await getEphemeralToken();
-
-      if (thisSession !== sessionNumber) return;
-
-      setStatus("Google Live से कनेक्ट हो रहा है...");
-
-      socket = new WebSocket(
-        WS_URL + "?access_token=" + encodeURIComponent(token)
-      );
-
-      socket.onopen = () => {
-        if (thisSession !== sessionNumber) return;
-
-        sendMessage({
-          setup: {
-            model: MODEL,
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: "Aoede"
-                  }
-                }
-              }
-            },
-            systemInstruction: {
-              parts: [{
-                text:
-                  "You are NEXUS AI, a natural Hindi-first personal voice assistant. " +
-                  "Speak naturally in Hindi, English, or Hinglish according to the user's language. " +
-                  "Use a warm, friendly, feminine-sounding voice. " +
-                  "Keep replies conversational and concise. " +
-                  "Understand interruptions and allow natural turn-taking. " +
-                  "Do not claim to access the user's app memory or chat history unless provided."
-              }]
-            },
-            inputAudioTranscription: {},
-            outputAudioTranscription: {}
-          }
-        });
-      };
-
-      socket.onmessage = handleServerMessage;
-
-      socket.onerror = () => {
-        setStatus("Voice connection में समस्या आई।", "error");
-      };
-
-      socket.onclose = (event) => {
-        if (thisSession !== sessionNumber) return;
-
-        connected = false;
-        setupReady = false;
-
-        if (event.code !== 1000) {
-          setStatus(
-            "कनेक्शन बंद हुआ (" + event.code + ")",
-            "error"
-          );
-        }
-
-        cleanupMedia();
-        startBtn.disabled = false;
-      };
-
-      connected = true;
-      muteBtn.disabled = false;
-      endBtn.disabled = false;
-
-    } catch (error) {
-      console.error("NEXUS Live Voice start error:", error);
-
-      setStatus(
-        error.message || "Live Voice शुरू नहीं हो पाया।",
-        "error"
-      );
-
-      cleanupMedia();
-      startBtn.disabled = false;
-    } finally {
-      starting = false;
+    if (silentGain) {
+      silentGain.disconnect();
+      silentGain = null;
     }
   }
 
+  /* ---------------- CLEANUP ---------------- */
+
   function cleanupMedia() {
+    clearTimeout(connectionTimer);
+    connectionTimer = null;
+
     stopMicrophone();
     stopPlayback();
 
     if (mediaStream) {
-      mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream.getTracks().forEach(track => track.stop());
       mediaStream = null;
     }
 
@@ -553,8 +538,221 @@
     muteBtn.textContent = "माइक बंद करें";
   }
 
+  /* ---------------- SESSION START ---------------- */
+
+  async function startSession() {
+    if (starting || connected) return;
+
+    starting = true;
+    sessionNumber++;
+
+    const thisSession = sessionNumber;
+
+    startBtn.disabled = true;
+    muteBtn.disabled = true;
+    endBtn.disabled = true;
+
+    userText = "";
+    nexusText = "";
+
+    showTranscript("सुरक्षित कनेक्शन तैयार हो रहा है...");
+
+    setStatus("Microphone तैयार हो रहा है...");
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error(
+          "Microphone उपलब्ध नहीं है। HTTPS और Microphone Permission जाँचें।"
+        );
+      }
+
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+
+      if (!AudioContextClass) {
+        throw new Error("इस Browser में AudioContext उपलब्ध नहीं है।");
+      }
+
+      /* Microphone permission */
+
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+
+      if (thisSession !== sessionNumber) return;
+
+      /* Audio context */
+
+      audioContext = new AudioContextClass({
+        sampleRate: 24000
+      });
+
+      await audioContext.resume();
+
+      if (audioContext.state !== "running") {
+        throw new Error("Mobile AudioContext शुरू नहीं हुआ।");
+      }
+
+      setStatus("Google Live Token प्राप्त हो रहा है...");
+
+      const token = await getEphemeralToken();
+
+      if (thisSession !== sessionNumber) return;
+
+      setStatus("Google Live से कनेक्ट हो रहा है...");
+
+      const url =
+        WS_URL + "?access_token=" + encodeURIComponent(token);
+
+      socket = new WebSocket(url);
+
+      socket.onopen = () => {
+        if (thisSession !== sessionNumber) return;
+
+        console.log("NEXUS WebSocket Open.");
+
+        setStatus("Google Setup स्वीकार होने की प्रतीक्षा...");
+
+        /*
+          Must match the token's bidiGenerateContentSetup.
+        */
+
+        const setupSent = sendMessage({
+          setup: {
+            model: MODEL,
+
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: "Aoede"
+                  }
+                }
+              }
+            },
+
+            systemInstruction: {
+              parts: [{
+                text: SYSTEM_INSTRUCTION
+              }]
+            },
+
+            inputAudioTranscription: {},
+            outputAudioTranscription: {}
+          }
+        });
+
+        if (!setupSent) {
+          throw new Error("Google Setup Message भेजा नहीं जा सका।");
+        }
+
+        connectionTimer = setTimeout(() => {
+          if (!setupReady && thisSession === sessionNumber) {
+            setStatus(
+              "Google Setup Timeout: Server ने Setup स्वीकार नहीं किया।",
+              "error"
+            );
+
+            console.error(
+              "NEXUS: No setupComplete received within 15 seconds."
+            );
+
+            endSession();
+          }
+        }, 15000);
+      };
+
+      socket.onmessage = event => {
+        if (thisSession !== sessionNumber) return;
+        handleServerMessage(event);
+      };
+
+      socket.onerror = event => {
+        console.error("NEXUS WebSocket Error:", event);
+
+        setStatus(
+          "WebSocket Error: Google Live Connection विफल।",
+          "error"
+        );
+      };
+
+      socket.onclose = event => {
+        if (thisSession !== sessionNumber) return;
+
+        console.error("NEXUS WebSocket Closed:", {
+          code: event.code,
+          reason: event.reason,
+          wasClean: event.wasClean
+        });
+
+        const wasConnected = setupReady;
+
+        cleanupMedia();
+
+        startBtn.disabled = false;
+
+        if (event.code !== 1000) {
+          setStatus(
+            "Connection Closed: " +
+            event.code +
+            (event.reason ? " — " + event.reason : ""),
+            "error"
+          );
+        } else if (wasConnected) {
+          setStatus("Voice Conversation समाप्त हुई।");
+        }
+      };
+
+      /*
+        Do not mark connected here.
+        Wait for Google's setupComplete event.
+      */
+
+    } catch (error) {
+      console.error("NEXUS Live Start Error:", error);
+
+      if (thisSession === sessionNumber) {
+        setStatus(
+          error.message || "Live Voice शुरू नहीं हो पाया।",
+          "error"
+        );
+
+        const oldSocket = socket;
+        socket = null;
+
+        if (oldSocket) {
+          oldSocket.onclose = null;
+          oldSocket.onmessage = null;
+          oldSocket.onerror = null;
+
+          try {
+            oldSocket.close();
+          } catch {}
+        }
+
+        cleanupMedia();
+        startBtn.disabled = false;
+      }
+
+    } finally {
+      starting = false;
+    }
+  }
+
+  /* ---------------- SESSION END ---------------- */
+
   function endSession() {
     sessionNumber++;
+
+    clearTimeout(connectionTimer);
+    connectionTimer = null;
 
     const oldSocket = socket;
     socket = null;
@@ -564,26 +762,34 @@
       oldSocket.onmessage = null;
       oldSocket.onerror = null;
 
-      if (
-        oldSocket.readyState === WebSocket.OPEN ||
-        oldSocket.readyState === WebSocket.CONNECTING
-      ) {
-        oldSocket.close(1000, "User ended session");
-      }
+      try {
+        if (
+          oldSocket.readyState === WebSocket.OPEN ||
+          oldSocket.readyState === WebSocket.CONNECTING
+        ) {
+          oldSocket.close(1000, "User ended session");
+        }
+      } catch {}
     }
 
     cleanupMedia();
 
+    starting = false;
     startBtn.disabled = false;
-    setStatus("Voice conversation समाप्त हुई।");
+
+    setStatus("Voice Conversation समाप्त हुई।");
+
+    console.log("NEXUS Live Session Ended.");
   }
+
+  /* ---------------- MUTE ---------------- */
 
   function toggleMute() {
     if (!mediaStream || !connected) return;
 
     muted = !muted;
 
-    mediaStream.getAudioTracks().forEach((track) => {
+    mediaStream.getAudioTracks().forEach(track => {
       track.enabled = !muted;
     });
 
@@ -596,6 +802,8 @@
       muted ? "" : "listening"
     );
   }
+
+  /* ---------------- DIALOG ---------------- */
 
   function openDialog() {
     if (!dialog.open) {
@@ -611,10 +819,15 @@
     }
   }
 
-  $("liveVoiceBtn")?.addEventListener("click", openDialog);
+  $("liveVoiceBtn")?.addEventListener(
+    "click",
+    openDialog
+  );
+
   $("drawerLiveVoiceBtn")?.addEventListener("click", () => {
     $("drawer")?.classList.remove("open");
     $("drawerOverlay")?.classList.remove("show");
+
     openDialog();
   });
 
@@ -623,13 +836,8 @@
   endBtn.addEventListener("click", endSession);
   closeBtn.addEventListener("click", closeDialog);
 
-  dialog.addEventListener("cancel", () => {
-    endSession();
-  });
-
-  dialog.addEventListener("close", () => {
-    endSession();
-  });
+  dialog.addEventListener("cancel", endSession);
+  dialog.addEventListener("close", endSession);
 
   muteBtn.disabled = true;
   endBtn.disabled = true;
@@ -637,11 +845,13 @@
   setStatus("Live Voice शुरू करने के लिए Start दबाएँ।");
 
   window.NexusLiveVoice = {
+    version: VERSION,
     start: startSession,
     end: endSession,
     open: openDialog,
     close: closeDialog
   };
 
-  console.log("NEXUS Live Voice Engine 1.0.0 loaded.");
+  console.log("NEXUS Live Voice Engine " + VERSION + " loaded.");
+
 })();
