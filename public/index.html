@@ -182,7 +182,17 @@
             aria-label="Message"
           ></textarea>
 
+          <!-- Existing one-shot voice input -->
           <button id="voiceBtn" class="icon-btn composer-tool" type="button" aria-label="Voice input">🎙</button>
+
+          <!-- New real-time Live Voice button -->
+          <button
+            id="liveVoiceBtn"
+            class="icon-btn composer-tool"
+            type="button"
+            aria-label="Start live voice conversation"
+            title="Live Voice Conversation"
+          >🎧</button>
 
           <button id="stopGenerationBtn" class="stop-btn" type="button" hidden>■</button>
 
@@ -222,6 +232,10 @@
 
       <button id="openHistoryBtn" class="drawer-item" type="button">
         <span class="drawer-icon">◷</span> Chat History
+      </button>
+
+      <button id="drawerLiveVoiceBtn" class="drawer-item" type="button">
+        <span class="drawer-icon">🎧</span> Live Voice Conversation
       </button>
 
       <div class="drawer-section-label">INTELLIGENCE</div>
@@ -270,6 +284,64 @@
       <div id="historyList"></div>
     </div>
   </aside>
+
+  <!-- NEW LIVE VOICE DIALOG -->
+  <dialog id="liveVoiceDialog" class="nexus-dialog live-voice-dialog">
+
+    <div class="dialog-heading">
+      <div class="dialog-kicker">NEXUS REAL-TIME AUDIO</div>
+      <h2>🎧 Live Voice</h2>
+      <p>बोलकर NEXUS से सीधे बातचीत करें।</p>
+    </div>
+
+    <div id="liveVoiceOrb" class="live-voice-orb" aria-hidden="true">
+      <div class="live-voice-orb-ring"></div>
+      <div class="live-voice-orb-core">N</div>
+    </div>
+
+    <div id="liveVoiceStatus" class="live-voice-status" role="status" aria-live="polite">
+      बातचीत शुरू करने के लिए Start दबाएँ।
+    </div>
+
+    <div id="liveVoiceTranscript" class="live-voice-transcript" aria-live="polite">
+      <div class="live-voice-placeholder">
+        आपकी बातचीत यहाँ दिखाई देगी।
+      </div>
+    </div>
+
+    <div class="live-voice-controls">
+
+      <button
+        id="liveVoiceStartBtn"
+        class="primary-btn"
+        type="button"
+      >
+        🎙 Start Conversation
+      </button>
+
+      <button
+        id="liveVoiceMuteBtn"
+        type="button"
+        disabled
+      >
+        🔇 Mute Mic
+      </button>
+
+      <button
+        id="liveVoiceEndBtn"
+        type="button"
+        disabled
+      >
+        ■ End Conversation
+      </button>
+
+    </div>
+
+    <div class="dialog-actions">
+      <button id="liveVoiceCloseBtn" type="button">Close</button>
+    </div>
+
+  </dialog>
 
   <dialog id="intelligenceDialog" class="nexus-dialog">
     <div class="dialog-heading">
