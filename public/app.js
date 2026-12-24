@@ -2,17 +2,17 @@
 
 /* ============================================================
    NEXUS AI — PERSONAL INTELLIGENCE PLATFORM
-   FRONTEND ENGINE V6.3.1
+   FRONTEND ENGINE V6.3.2
    Hindi First | Hybrid AI | Multimodal | Developer Mode
    Backend Compatibility: V6.1+
 ============================================================ */
 
 (() => {
-  const VERSION = "6.3.1";
+  const VERSION = "6.3.2";
   const API_URL = "/api/chat";
 
-  if (window.__NEXUS_V631_INITIALIZED__) return;
-  window.__NEXUS_V631_INITIALIZED__ = true;
+  if (window.__NEXUS_V632_INITIALIZED__) return;
+  window.__NEXUS_V632_INITIALIZED__ = true;
 
   const LIMITS = {
     message: 10000,
@@ -647,7 +647,8 @@
   }
 
   /* ============================================================
-     DIAGNOSTICS
+     DIAGNOSTICS — V6.3.2
+     Preserve actual upstream provider error messages.
   ============================================================ */
 
   function cleanDiagnostics(data) {
@@ -675,6 +676,10 @@
       safe.diagnostics = data.diagnostics.slice(0, 10).map(item => ({
         provider: cleanText(item?.provider, 40),
         code: cleanText(item?.code, 100),
+        upstreamMessage: cleanText(
+          item?.upstreamMessage || "No upstream message",
+          500
+        ),
         status: Number.isFinite(Number(item?.status))
           ? Number(item.status)
           : 0,
@@ -727,6 +732,8 @@
         background: rgba(255,101,122,.09);
         color: #ffb7c2;
         overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        line-height: 1.5;
       }
       .nexus-diagnostic-note {
         color: #aabbd1;
@@ -819,7 +826,8 @@
       ["Fallback Used", metadata.fallbackUsed ? "Yes" : "No"]
     ];
 
-    if (metadata.clientLatencyMs !== null) {
+    if (metadata.clientLatencyMs !== null &&
+        metadata.clientLatencyMs !== undefined) {
       fields.push(["Client Latency", `${metadata.clientLatencyMs} ms`]);
     }
 
@@ -831,13 +839,13 @@
       name.textContent = label;
 
       const result = document.createElement("strong");
-      result.textContent = String(value);
+      result.textContent = String(value ?? "Unknown");
 
       row.append(name, result);
       panel.appendChild(row);
     });
 
-    if (metadata.diagnostics.length) {
+    if (metadata.diagnostics?.length) {
       const heading = document.createElement("p");
       heading.textContent = "Provider Diagnostics";
       panel.appendChild(heading);
@@ -845,8 +853,15 @@
       metadata.diagnostics.forEach(item => {
         const line = document.createElement("div");
         line.className = "nexus-diagnostic-error";
-        line.textContent =
-          `${item.provider}: ${item.code} | HTTP ${item.status} | Retry: ${item.retryable ? "Yes" : "No"}`;
+
+        line.textContent = [
+          `Provider: ${item.provider}`,
+          `Code: ${item.code}`,
+          `HTTP Status: ${item.status}`,
+          `Retry: ${item.retryable ? "Yes" : "No"}`,
+          `Actual Error: ${item.upstreamMessage || "Not provided"}`
+        ].join("\n");
+
         panel.appendChild(line);
       });
     }
@@ -1420,7 +1435,8 @@
         content: String(message.content || "").slice(0, LIMITS.message)
       }));
   }
-     /* ============================================================
+
+  /* ============================================================
      API ENGINE — IMPROVED ERROR DIAGNOSTICS
   ============================================================ */
 
@@ -1536,7 +1552,7 @@
   }
 
   /* ============================================================
-     FAILED REQUEST DIAGNOSTICS
+     FAILED REQUEST DIAGNOSTICS — V6.3.2
   ============================================================ */
 
   function buildErrorDiagnostics(serverData) {
@@ -1559,6 +1575,10 @@
         .map(item => ({
           provider: cleanText(item?.provider || "Unknown", 40),
           code: cleanText(item?.code || "Unknown", 100),
+          upstreamMessage: cleanText(
+            item?.upstreamMessage || "No upstream message",
+            500
+          ),
           status: Number.isFinite(Number(item?.status))
             ? Number(item.status)
             : 0,
@@ -1590,7 +1610,11 @@
 
       metadata.diagnostics.forEach(item => {
         lines.push(
-          `- ${item.provider} | ${item.code} | HTTP ${item.status} | Retry: ${item.retryable ? "Yes" : "No"}`
+          `- Provider: ${item.provider}`,
+          `  Code: ${item.code}`,
+          `  HTTP Status: ${item.status}`,
+          `  Retry: ${item.retryable ? "Yes" : "No"}`,
+          `  Actual Error: ${item.upstreamMessage || "Not provided"}`
         );
       });
     } else {
@@ -1777,7 +1801,7 @@
             output,
             true,
             [],
-            null
+            errorMetadata
           );
         }
 
@@ -1888,7 +1912,8 @@
       parent.insertBefore(bar, target);
     }
   }
-     /* ============================================================
+
+  /* ============================================================
      DRAWER
   ============================================================ */
 
