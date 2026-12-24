@@ -1,32 +1,24 @@
 
 "use strict";
 
-/* =====================================================
+/* ==========================================
    NEXUS AI — LIVE VOICE TOKEN API
-   Version: 1.0.0
-   Provider: Google Gemini Live
-   Target: gemini-4-live
-   Secure ephemeral token generation
-   Cloudflare Pages Functions
-===================================================== */
+   Gemini 4 Live | Free-tier legacy API
+========================================== */
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const MODEL = "models/gemini-4-live";
 
 const GOOGLE_TOKEN_URL =
   "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
 
-const SYSTEM_INSTRUCTION = `
-You are NEXUS AI, a natural and intelligent Hindi-first
-personal voice assistant.
-
-Speak naturally and conversationally.
-Understand Hindi, English and Hinglish.
-Prefer clear, concise Hindi unless the user chooses another language.
-Be warm, respectful and helpful.
-Do not sound robotic.
-Allow natural conversational turn-taking.
-`;
+const SYSTEM_INSTRUCTION =
+  "You are NEXUS AI, a natural Hindi-first personal voice assistant. " +
+  "Speak naturally in Hindi, English, or Hinglish according to the user's language. " +
+  "Use a warm, friendly, feminine-sounding voice. " +
+  "Keep replies conversational and concise. " +
+  "Understand interruptions and allow natural turn-taking. " +
+  "Do not claim to access the user's app memory or chat history unless provided.";
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -44,9 +36,7 @@ function safeEqual(a, b) {
     return false;
   }
 
-  if (a.length !== b.length) {
-    return false;
-  }
+  if (a.length !== b.length) return false;
 
   let result = 0;
 
@@ -67,52 +57,31 @@ function getAccessCode(request) {
 
 export async function onRequestPost({ request, env }) {
   try {
-    /* 1. HTTPS / SAME-ORIGIN CHECK */
-
     const origin = request.headers.get("Origin");
 
-    if (origin) {
-      const requestOrigin = new URL(request.url).origin;
-
-      if (origin !== requestOrigin) {
-        return json({
-          success: false,
-          error: "Origin not allowed."
-        }, 403);
-      }
+    if (origin && origin !== new URL(request.url).origin) {
+      return json({
+        success: false,
+        error: "Origin not allowed."
+      }, 403);
     }
-
-    /* 2. REQUIRED CLOUDflare SECRETS */
 
     const apiKey = env.GEMINI_API_KEY;
     const serverAccessCode = env.SAMANTHA_ACCESS_CODE;
 
-    if (!apiKey) {
+    if (!apiKey || !serverAccessCode) {
       return json({
         success: false,
-        error: "Gemini API key is not configured on Cloudflare."
+        error: "Cloudflare Live Voice configuration missing."
       }, 503);
     }
 
-    if (!serverAccessCode) {
-      return json({
-        success: false,
-        error: "Live Voice access security is not configured."
-      }, 503);
-    }
-
-    /* 3. ACCESS AUTHENTICATION */
-
-    const suppliedCode = getAccessCode(request);
-
-    if (!safeEqual(suppliedCode, serverAccessCode)) {
+    if (!safeEqual(getAccessCode(request), serverAccessCode)) {
       return json({
         success: false,
         error: "Access denied."
       }, 401);
     }
-
-    /* 4. REQUEST VALIDATION */
 
     const contentType = request.headers.get("Content-Type") || "";
 
@@ -123,32 +92,25 @@ export async function onRequestPost({ request, env }) {
       }, 415);
     }
 
-    /* 5. CREATE SHORT-LIVED GEMINI TOKEN */
-
     const now = Date.now();
-
-    const expireTime = new Date(
-      now + 30 * 60 * 1000
-    ).toISOString();
-
-    const newSessionExpireTime = new Date(
-      now + 60 * 1000
-    ).toISOString();
 
     const tokenPayload = {
       uses: 1,
-      expireTime,
-      newSessionExpireTime,
+      expireTime: new Date(
+        now + 30 * 60 * 1000
+      ).toISOString(),
+
+      newSessionExpireTime: new Date(
+        now + 60 * 1000
+      ).toISOString(),
 
       bidiGenerateContentSetup: {
         model: MODEL,
 
         systemInstruction: {
-          parts: [
-            {
-              text: SYSTEM_INSTRUCTION
-            }
-          ]
+          parts: [{
+            text: SYSTEM_INSTRUCTION
+          }]
         },
 
         generationConfig: {
@@ -183,22 +145,17 @@ export async function onRequestPost({ request, env }) {
         success: false,
         error: "Google Live token generation failed.",
         status: googleResponse.status,
-        details:
-          googleData?.error?.message ||
+        details: googleData?.error?.message ||
           "Google API rejected the request."
       }, 502);
     }
 
-    /* 6. VERIFY TOKEN RESPONSE */
-
     if (!googleData.name) {
       return json({
         success: false,
-        error: "Google returned an invalid Live token response."
+        error: "Invalid Google Live token response."
       }, 502);
     }
-
-    /* 7. RETURN TEMPORARY TOKEN ONLY */
 
     return json({
       success: true,
@@ -206,19 +163,19 @@ export async function onRequestPost({ request, env }) {
       provider: "Google Gemini Live",
       model: MODEL,
       token: googleData.name,
-      expiresAt: expireTime,
+      expiresAt: tokenPayload.expireTime,
       voice: "Aoede"
     });
 
   } catch (error) {
+    console.error("NEXUS Live Token Error:", error);
+
     return json({
       success: false,
       error: "Live Voice service temporarily unavailable."
     }, 500);
   }
 }
-
-/* Reject unsupported HTTP methods */
 
 export async function onRequest({ request, env }) {
   if (request.method === "POST") {
