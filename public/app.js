@@ -1,19 +1,18 @@
-
 "use strict";
 
 /* ============================================================
    NEXUS AI — PERSONAL INTELLIGENCE PLATFORM
-   FRONTEND ENGINE V6.3
+   FRONTEND ENGINE V6.3.1
    Hindi First | Hybrid AI | Multimodal | Developer Mode
    Backend Compatibility: V6.1+
 ============================================================ */
 
 (() => {
-  const VERSION = "6.3.0";
+  const VERSION = "6.3.1";
   const API_URL = "/api/chat";
 
-  if (window.__NEXUS_V63_INITIALIZED__) return;
-  window.__NEXUS_V63_INITIALIZED__ = true;
+  if (window.__NEXUS_V631_INITIALIZED__) return;
+  window.__NEXUS_V631_INITIALIZED__ = true;
 
   const LIMITS = {
     message: 10000,
@@ -358,7 +357,6 @@
   function switchChat(id) {
     if (!chats.some(item => item.id === id)) return;
 
-    // Prevent an old response from appearing in another chat.
     if (isGenerating) stopGeneration();
 
     activeChatId = id;
@@ -702,16 +700,13 @@
         background: rgba(10,20,38,.78);
         font-size: 12px;
       }
-
       .nexus-diagnostics summary {
         cursor: pointer;
         color: #36d9ff;
         font-weight: 650;
         list-style-position: inside;
       }
-
       .nexus-diagnostics-content { margin-top: 12px; }
-
       .nexus-diagnostic-row {
         display: flex;
         justify-content: space-between;
@@ -719,15 +714,12 @@
         padding: 8px 0;
         border-bottom: 1px solid rgba(255,255,255,.07);
       }
-
       .nexus-diagnostic-row span { color: #9baac4; }
-
       .nexus-diagnostic-row strong {
         text-align: right;
         overflow-wrap: anywhere;
         color: #e5f4ff;
       }
-
       .nexus-diagnostic-error {
         padding: 8px;
         margin-top: 6px;
@@ -736,45 +728,38 @@
         color: #ffb7c2;
         overflow-wrap: anywhere;
       }
-
       .nexus-diagnostic-note {
         color: #aabbd1;
         line-height: 1.5;
         margin-top: 10px;
       }
-
       .nexus-message-tools {
         display: flex;
         flex-wrap: wrap;
         gap: 7px;
         margin-top: 8px;
       }
-
       .nexus-message-tools button {
         font-size: 11px;
         padding: 5px 9px;
         border-radius: 8px;
         cursor: pointer;
       }
-
       .nexus-tools-bar {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
         padding: 8px 0;
       }
-
       .nexus-tools-bar button {
         padding: 7px 10px;
         border-radius: 9px;
         cursor: pointer;
       }
-
       .nexus-feedback-active {
         border-color: #36d9ff !important;
         color: #36d9ff !important;
       }
-
       .nexus-developer-setting {
         display: flex;
         align-items: center;
@@ -786,28 +771,21 @@
         border-radius: 12px;
         background: rgba(54,217,255,.045);
       }
-
       .nexus-developer-setting label {
         display: flex;
         flex-direction: column;
         gap: 4px;
       }
-
       .nexus-developer-setting small {
         color: #9baac4;
         font-size: 11px;
       }
-
       .nexus-developer-setting input {
         width: 20px;
         height: 20px;
         accent-color: #36d9ff;
       }
-
-      #stopGenerationBtn[hidden] {
-        display: none !important;
-      }
-
+      #stopGenerationBtn[hidden] { display: none !important; }
       @media (max-width: 480px) {
         .nexus-diagnostic-row { align-items: flex-start; }
         .nexus-diagnostic-row strong { max-width: 58%; }
@@ -926,8 +904,6 @@
     feedback = null
   ) {
     const wrapper = document.createElement("div");
-
-    // V6.3 FIX: Match the CSS selectors .message.user / .message.assistant.
     wrapper.className =
       `message ${role === "user" ? "user" : "assistant"}`;
 
@@ -1416,7 +1392,6 @@
     sendBtn.disabled = isGenerating;
     input.disabled = isGenerating;
 
-    // V6.3 FIX: Toggle the actual hidden attribute.
     stopBtn.hidden = !isGenerating;
     stopBtn.style.display = isGenerating ? "inline-flex" : "";
 
@@ -1437,10 +1412,6 @@
     showToast("Generation रोक दी गई।");
   }
 
-  /* ============================================================
-     API ENGINE
-  ============================================================ */
-
   function buildConversation(item) {
     return item.messages
       .slice(-LIMITS.apiMessages)
@@ -1449,6 +1420,9 @@
         content: String(message.content || "").slice(0, LIMITS.message)
       }));
   }
+     /* ============================================================
+     API ENGINE — IMPROVED ERROR DIAGNOSTICS
+  ============================================================ */
 
   async function callAPI(messages, attachments, requestNumber) {
     const controller = new AbortController();
@@ -1493,19 +1467,34 @@
       const latency = Date.now() - startedAt;
 
       if (!response.ok) {
+        let serverData = null;
         let message = `Server error (${response.status})`;
 
         try {
-          const data = await response.json();
+          const raw = await response.text();
 
-          if (typeof data?.error === "string") {
-            message = data.error.slice(0, 300);
+          try {
+            serverData = raw ? JSON.parse(raw) : null;
+          } catch (_) {
+            serverData = {
+              message: cleanText(raw, 500)
+            };
           }
-        } catch (_) {}
+
+          if (typeof serverData?.error === "string") {
+            message = serverData.error.slice(0, 300);
+          } else if (typeof serverData?.message === "string") {
+            message = serverData.message.slice(0, 300);
+          }
+        } catch (parseError) {
+          console.warn("NEXUS error response parse:", parseError);
+        }
 
         const error = new Error(message);
         error.status = response.status;
         error.latency = latency;
+        error.serverData = serverData;
+
         throw error;
       }
 
@@ -1544,6 +1533,73 @@
         activeController = null;
       }
     }
+  }
+
+  /* ============================================================
+     FAILED REQUEST DIAGNOSTICS
+  ============================================================ */
+
+  function buildErrorDiagnostics(serverData) {
+    if (!serverData || typeof serverData !== "object") return null;
+
+    const metadata = {
+      nexusVersion: cleanText(
+        serverData.nexusVersion || "Unknown",
+        40
+      ),
+      provider: cleanText(serverData.provider || "Unknown", 40),
+      model: cleanText(serverData.model || "Unknown", 100),
+      taskType: cleanText(serverData.taskType || "Unknown", 40),
+      diagnostics: []
+    };
+
+    if (Array.isArray(serverData.diagnostics)) {
+      metadata.diagnostics = serverData.diagnostics
+        .slice(0, 10)
+        .map(item => ({
+          provider: cleanText(item?.provider || "Unknown", 40),
+          code: cleanText(item?.code || "Unknown", 100),
+          status: Number.isFinite(Number(item?.status))
+            ? Number(item.status)
+            : 0,
+          retryable: item?.retryable === true
+        }));
+    }
+
+    return metadata;
+  }
+
+  function formatErrorDiagnostics(serverData) {
+    if (!settings.developerMode || !serverData) return "";
+
+    const metadata = buildErrorDiagnostics(serverData);
+    if (!metadata) return "";
+
+    const lines = [
+      "",
+      "",
+      "**Developer Diagnostics**",
+      `- Backend: ${metadata.nexusVersion}`,
+      `- Provider: ${metadata.provider}`,
+      `- Model: ${metadata.model}`,
+      `- Task: ${metadata.taskType}`
+    ];
+
+    if (metadata.diagnostics.length) {
+      lines.push("", "**Provider Errors**");
+
+      metadata.diagnostics.forEach(item => {
+        lines.push(
+          `- ${item.provider} | ${item.code} | HTTP ${item.status} | Retry: ${item.retryable ? "Yes" : "No"}`
+        );
+      });
+    } else {
+      lines.push(
+        "- Backend ने provider diagnostics उपलब्ध नहीं कराए।"
+      );
+    }
+
+    return lines.join("\n");
   }
 
   /* ============================================================
@@ -1622,7 +1678,6 @@
     try {
       const prepared = await prepareAttachments(filesToProcess);
 
-      // V6.3 FIX: Do not start API request after user has stopped.
       if (requestNumber !== generationId) return;
 
       const conversation = buildConversation(item);
@@ -1661,7 +1716,6 @@
 
       item.updatedAt = Date.now();
 
-      // Only render into the chat that owns this response.
       if (activeChatId === item.id) {
         addMessageElement(
           "assistant",
@@ -1694,10 +1748,41 @@
           ? `HTTP ${error.status}: ${error.message}`
           : error.message || "Connection error";
 
-        addMessageElement(
-          "assistant",
-          `माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\n**समस्या:** ${message}`
+        const diagnosticText = formatErrorDiagnostics(
+          error.serverData
         );
+
+        const output =
+          `माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\n` +
+          `**समस्या:** ${message}` +
+          diagnosticText;
+
+        const errorMetadata = settings.developerMode
+          ? buildErrorDiagnostics(error.serverData)
+          : null;
+
+        const errorMessage = {
+          role: "assistant",
+          content: output,
+          diagnostics: errorMetadata,
+          time: Date.now()
+        };
+
+        item.messages.push(errorMessage);
+        item.updatedAt = Date.now();
+
+        if (activeChatId === item.id) {
+          addMessageElement(
+            "assistant",
+            output,
+            true,
+            [],
+            null
+          );
+        }
+
+        saveChats();
+        renderHistory();
       }
 
     } finally {
@@ -1803,8 +1888,7 @@
       parent.insertBefore(bar, target);
     }
   }
-
-  /* ============================================================
+     /* ============================================================
      DRAWER
   ============================================================ */
 
@@ -1898,7 +1982,9 @@
       const accessCode = $("accessCode").value.trim();
 
       if (accessCode && !/^[\x20-\x7E]+$/.test(accessCode)) {
-        showToast("Access Code में केवल English characters और symbols इस्तेमाल करें।");
+        showToast(
+          "Access Code में केवल English characters और symbols इस्तेमाल करें।"
+        );
         return;
       }
 
@@ -2195,6 +2281,7 @@
   $("historySearch")?.addEventListener("input", renderHistory);
 
   $("settingsBtn")?.addEventListener("click", openSettings);
+
   $("openSettingsBtn")?.addEventListener("click", () => {
     closeDrawer();
     openSettings();
