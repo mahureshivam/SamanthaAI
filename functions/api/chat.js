@@ -3,13 +3,13 @@
 
 /* =========================================================
    NEXUS AI — PERSONAL INTELLIGENCE
-   SMART BALANCED ENGINE V8.0
-   Hindi First | Adaptive Reasoning | Fast Fallback
+   SMART BALANCED ENGINE V8.1
+   Hindi First | Adaptive Reasoning | Smart Fallback
    Gemini | OpenRouter | OpenAI
    Cloudflare Pages Functions
 ========================================================= */
 
-const VERSION = "8.0.0";
+const VERSION = "8.1.0";
 const ENGINE = "SMART_BALANCED";
 
 const LIMITS = {
@@ -52,7 +52,7 @@ function json(data, status = 200) {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
       "X-Content-Type-Options": "nosniff",
       "X-NEXUS-Version": VERSION
     }
@@ -65,19 +65,19 @@ function safeString(value, max = 10000) {
     : "";
 }
 
-function makeError(code, status = 0, upstreamMessage = "") {
+function now() {
+  return Date.now();
+}
+
+function makeError(code, status = 0, message = "") {
   const error = new Error(code);
   error.code = code;
   error.status = Number(status) || 0;
   error.upstreamMessage = safeString(
-    upstreamMessage,
+    message,
     LIMITS.errorMessage
   );
   return error;
-}
-
-function now() {
-  return Date.now();
 }
 
 /* =========================================================
@@ -109,6 +109,12 @@ function redactSecrets(value, env) {
     .slice(0, LIMITS.errorMessage);
 }
 
+function redactDiagnosticMessage(value) {
+  return safeString(value, LIMITS.errorMessage)
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
+}
+
 /* =========================================================
    ERROR HANDLING
 ========================================================= */
@@ -130,7 +136,7 @@ async function readUpstreamError(response, env) {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    // Plain-text provider response.
+    // Plain text response.
   }
 
   const providerError =
@@ -281,7 +287,7 @@ STYLE:
 `;
 
 /* =========================================================
-   SMART BALANCED TASK CLASSIFICATION
+   TASK CLASSIFICATION
 ========================================================= */
 
 function classifyTask(messages, requestedMode = "") {
@@ -289,9 +295,7 @@ function classifyTask(messages, requestedMode = "") {
     .toLowerCase()
     .trim();
 
-  if (TASK_TYPES.includes(mode)) {
-    return mode;
-  }
+  if (TASK_TYPES.includes(mode)) return mode;
 
   const input = safeString(
     messages[messages.length - 1]?.content,
@@ -353,7 +357,7 @@ function taskInstructions(type) {
 }
 
 /* =========================================================
-   ADAPTIVE OUTPUT BUDGET
+   OUTPUT BUDGET
 ========================================================= */
 
 function getOutputBudget(taskType) {
@@ -371,20 +375,17 @@ function getOutputBudget(taskType) {
 }
 
 /* =========================================================
-   SMART REVIEW POLICY
+   REVIEW POLICY
 ========================================================= */
 
 function shouldReview(taskType, messages) {
   const last = messages[messages.length - 1];
-
   const length = last?.content?.length || 0;
 
-  // High-value reasoning tasks.
   if (["coding", "math"].includes(taskType)) {
     return true;
   }
 
-  // Review only substantial decision/planning tasks.
   if (
     ["planning", "decision"].includes(taskType) &&
     length >= 1200
@@ -392,12 +393,7 @@ function shouldReview(taskType, messages) {
     return true;
   }
 
-  // Long requests may need an additional consistency check.
-  if (length >= 2500) {
-    return true;
-  }
-
-  return false;
+  return length >= 2500;
 }
 
 /* =========================================================
@@ -484,10 +480,7 @@ function decodeImageData(value) {
 
 function getAttachments(input) {
   if (!Array.isArray(input)) {
-    return {
-      images: [],
-      error: null
-    };
+    return { images: [], error: null };
   }
 
   const images = [];
@@ -518,19 +511,13 @@ function getAttachments(input) {
     );
 
     if (!data) {
-      return {
-        images: [],
-        error: "INVALID_IMAGE_DATA"
-      };
+      return { images: [], error: "INVALID_IMAGE_DATA" };
     }
 
     const size = Math.floor(data.length * 0.75);
 
     if (size > LIMITS.imageSize) {
-      return {
-        images: [],
-        error: "IMAGE_TOO_LARGE"
-      };
+      return { images: [], error: "IMAGE_TOO_LARGE" };
     }
 
     totalSize += size;
@@ -550,17 +537,11 @@ function getAttachments(input) {
     });
 
     if (images.length > LIMITS.images) {
-      return {
-        images: [],
-        error: "TOO_MANY_IMAGES"
-      };
+      return { images: [], error: "TOO_MANY_IMAGES" };
     }
   }
 
-  return {
-    images,
-    error: null
-  };
+  return { images, error: null };
 }
 
 /* =========================================================
@@ -590,10 +571,7 @@ function getModel(provider, env) {
 
 function makeOpenAIMessages(system, messages, images) {
   const result = [
-    {
-      role: "system",
-      content: system
-    },
+    { role: "system", content: system },
     ...messages.map(message => ({
       role: message.role,
       content: message.content
@@ -612,10 +590,7 @@ function makeOpenAIMessages(system, messages, images) {
 
     if (target >= 0) {
       result[target].content = [
-        {
-          type: "text",
-          text: result[target].content
-        },
+        { type: "text", text: result[target].content },
         ...images.map(image => ({
           type: "image_url",
           image_url: {
@@ -631,14 +606,8 @@ function makeOpenAIMessages(system, messages, images) {
 
 function makeGeminiContents(messages, images) {
   const contents = messages.map(message => ({
-    role: message.role === "assistant"
-      ? "model"
-      : "user",
-    parts: [
-      {
-        text: message.content
-      }
-    ]
+    role: message.role === "assistant" ? "model" : "user",
+    parts: [{ text: message.content }]
   }));
 
   if (images.length) {
@@ -684,7 +653,7 @@ async function fetchWithTimeout(url, options, timeout) {
       signal: controller.signal
     });
   } catch (error) {
-    if (error.name === "AbortError") {
+    if (error?.name === "AbortError") {
       throw makeError("PROVIDER_TIMEOUT");
     }
 
@@ -699,17 +668,12 @@ async function fetchWithTimeout(url, options, timeout) {
 ========================================================= */
 
 function extractGrounding(candidate) {
-  const metadata =
-    candidate?.groundingMetadata || {};
-
+  const metadata = candidate?.groundingMetadata || {};
   const sources = [];
   const seen = new Set();
 
   for (const chunk of metadata.groundingChunks || []) {
-    const uri = safeString(
-      chunk?.web?.uri,
-      2000
-    );
+    const uri = safeString(chunk?.web?.uri, 2000);
 
     if (
       !uri ||
@@ -722,17 +686,12 @@ function extractGrounding(candidate) {
     seen.add(uri);
 
     sources.push({
-      title: safeString(
-        chunk.web.title || "Web Source",
-        500
-      ),
+      title: safeString(chunk.web.title || "Web Source", 500),
       url: uri
     });
   }
 
-  const searchQueries = Array.isArray(
-    metadata.webSearchQueries
-  )
+  const searchQueries = Array.isArray(metadata.webSearchQueries)
     ? metadata.webSearchQueries
         .map(query => safeString(query, 500))
         .filter(Boolean)
@@ -751,17 +710,10 @@ function extractGrounding(candidate) {
 ========================================================= */
 
 async function callGemini(
-  env,
-  system,
-  messages,
-  images,
-  taskType,
+  env, system, messages, images, taskType,
   timeout = LIMITS.timeout
 ) {
-  const apiKey = safeString(
-    env.GEMINI_API_KEY,
-    500
-  );
+  const apiKey = safeString(env.GEMINI_API_KEY, 500);
 
   if (!apiKey) {
     throw makeError("PROVIDER_NOT_CONFIGURED");
@@ -776,18 +728,9 @@ async function callGemini(
 
   const payload = {
     systemInstruction: {
-      parts: [
-        {
-          text: system
-        }
-      ]
+      parts: [{ text: system }]
     },
-
-    contents: makeGeminiContents(
-      messages,
-      images
-    ),
-
+    contents: makeGeminiContents(messages, images),
     generationConfig: {
       temperature: 0.5,
       topP: 0.9,
@@ -795,13 +738,8 @@ async function callGemini(
     }
   };
 
-  // Google Search is used only for research requests.
   if (taskType === "research") {
-    payload.tools = [
-      {
-        googleSearch: {}
-      }
-    ];
+    payload.tools = [{ googleSearch: {} }];
   }
 
   const response = await fetchWithTimeout(
@@ -818,10 +756,7 @@ async function callGemini(
   );
 
   if (!response.ok) {
-    const upstream = await readUpstreamError(
-      response,
-      env
-    );
+    const upstream = await readUpstreamError(response, env);
 
     throw makeError(
       mapProviderError("gemini", response.status),
@@ -835,10 +770,7 @@ async function callGemini(
   try {
     data = await response.json();
   } catch {
-    throw makeError(
-      "PROVIDER_INVALID_JSON",
-      response.status
-    );
+    throw makeError("PROVIDER_INVALID_JSON", response.status);
   }
 
   const candidate = data?.candidates?.[0];
@@ -849,7 +781,7 @@ async function callGemini(
     .trim();
 
   if (!reply) {
-    const blockReason = safeString(
+    const reason = safeString(
       data?.promptFeedback?.blockReason ||
       candidate?.finishReason ||
       "",
@@ -857,9 +789,7 @@ async function callGemini(
     );
 
     throw makeError(
-      blockReason
-        ? "EMPTY_MODEL_RESPONSE: " + blockReason
-        : "EMPTY_MODEL_RESPONSE",
+      reason ? "EMPTY_MODEL_RESPONSE: " + reason : "EMPTY_MODEL_RESPONSE",
       response.status
     );
   }
@@ -877,17 +807,10 @@ async function callGemini(
 ========================================================= */
 
 async function callOpenAI(
-  env,
-  system,
-  messages,
-  images,
-  taskType,
+  env, system, messages, images, taskType,
   timeout = LIMITS.timeout
 ) {
-  const apiKey = safeString(
-    env.OPENAI_API_KEY,
-    500
-  );
+  const apiKey = safeString(env.OPENAI_API_KEY, 500);
 
   if (!apiKey) {
     throw makeError("PROVIDER_NOT_CONFIGURED");
@@ -896,8 +819,7 @@ async function callOpenAI(
   const model = getModel("openai", env);
 
   const baseUrl = safeString(
-    env.OPENAI_BASE_URL ||
-      "https://api.openai.com/v1",
+    env.OPENAI_BASE_URL || "https://api.openai.com/v1",
     500
   ).replace(/\/+$/, "");
 
@@ -915,11 +837,7 @@ async function callOpenAI(
       },
       body: JSON.stringify({
         model,
-        messages: makeOpenAIMessages(
-          system,
-          messages,
-          images
-        ),
+        messages: makeOpenAIMessages(system, messages, images),
         temperature: 0.6,
         max_tokens: getOutputBudget(taskType)
       })
@@ -928,10 +846,7 @@ async function callOpenAI(
   );
 
   if (!response.ok) {
-    const upstream = await readUpstreamError(
-      response,
-      env
-    );
+    const upstream = await readUpstreamError(response, env);
 
     throw makeError(
       mapProviderError("openai", response.status),
@@ -945,19 +860,12 @@ async function callOpenAI(
   try {
     data = await response.json();
   } catch {
-    throw makeError(
-      "PROVIDER_INVALID_JSON",
-      response.status
-    );
+    throw makeError("PROVIDER_INVALID_JSON", response.status);
   }
 
-  const reply =
-    data?.choices?.[0]?.message?.content;
+  const reply = data?.choices?.[0]?.message?.content;
 
-  if (
-    typeof reply !== "string" ||
-    !reply.trim()
-  ) {
+  if (typeof reply !== "string" || !reply.trim()) {
     throw makeError("EMPTY_MODEL_RESPONSE");
   }
 
@@ -977,17 +885,10 @@ async function callOpenAI(
 ========================================================= */
 
 async function callOpenRouter(
-  env,
-  system,
-  messages,
-  images,
-  taskType,
+  env, system, messages, images, taskType,
   timeout = LIMITS.timeout
 ) {
-  const apiKey = safeString(
-    env.OPENROUTER_API_KEY,
-    500
-  );
+  const apiKey = safeString(env.OPENROUTER_API_KEY, 500);
 
   if (!apiKey) {
     throw makeError("PROVIDER_NOT_CONFIGURED");
@@ -1007,11 +908,7 @@ async function callOpenRouter(
       },
       body: JSON.stringify({
         model,
-        messages: makeOpenAIMessages(
-          system,
-          messages,
-          images
-        ),
+        messages: makeOpenAIMessages(system, messages, images),
         temperature: 0.6,
         max_tokens: getOutputBudget(taskType)
       })
@@ -1020,10 +917,7 @@ async function callOpenRouter(
   );
 
   if (!response.ok) {
-    const upstream = await readUpstreamError(
-      response,
-      env
-    );
+    const upstream = await readUpstreamError(response, env);
 
     throw makeError(
       mapProviderError("openrouter", response.status),
@@ -1037,29 +931,19 @@ async function callOpenRouter(
   try {
     data = await response.json();
   } catch {
-    throw makeError(
-      "PROVIDER_INVALID_JSON",
-      response.status
-    );
+    throw makeError("PROVIDER_INVALID_JSON", response.status);
   }
 
-  const reply =
-    data?.choices?.[0]?.message?.content;
+  const reply = data?.choices?.[0]?.message?.content;
 
-  if (
-    typeof reply !== "string" ||
-    !reply.trim()
-  ) {
+  if (typeof reply !== "string" || !reply.trim()) {
     throw makeError("EMPTY_MODEL_RESPONSE");
   }
 
   return {
     reply: reply.trim(),
     provider: "openrouter",
-    model: safeString(
-      data.model || model,
-      200
-    ),
+    model: safeString(data.model || model, 200),
     sources: [],
     searchQueries: [],
     searchGrounded: false,
@@ -1071,11 +955,13 @@ async function callOpenRouter(
    RETRY POLICY
 ========================================================= */
 
-// Smart Balanced: one attempt per provider.
-// 429, authentication and configuration errors are not retried.
+// V8.1: 429, authentication and configuration failures
+// are not retried. Other providers may still be used as fallback.
 
 function isRetryable(error) {
-  if ([
+  const code = safeString(error?.code, 120);
+
+  const permanentErrors = [
     "PROVIDER_NOT_CONFIGURED",
     "INVALID_PROVIDER_URL",
     "INVALID_PROVIDER_REQUEST",
@@ -1083,43 +969,36 @@ function isRetryable(error) {
     "PROVIDER_PAYMENT_OR_CREDIT_LIMIT",
     "MODEL_OR_ENDPOINT_NOT_FOUND",
     "PROVIDER_QUOTA_OR_RATE_LIMIT",
-    "EMPTY_MODEL_RESPONSE"
-  ].includes(error.code)) {
+    "EMPTY_MODEL_RESPONSE",
+    "UNSUPPORTED_PROVIDER"
+  ];
+
+  if (permanentErrors.includes(code)) {
     return false;
   }
 
-  if (!error.status) {
-    return true;
+  const status = Number(error?.status) || 0;
+
+  if (!status) {
+    return [
+      "PROVIDER_TIMEOUT",
+      "PROVIDER_NETWORK_ERROR"
+    ].includes(code);
   }
 
-  return (
-    error.status === 408 ||
-    error.status >= 500
-  );
+  return status === 408 || status >= 500;
 }
 
 function safeDiagnostic(provider, error) {
   return {
     provider,
-    code: safeString(
-      error.code || "PROVIDER_FAILED",
-      120
-    ),
-    status: Number(error.status) || 0,
+    code: safeString(error?.code || "PROVIDER_FAILED", 120),
+    status: Number(error?.status) || 0,
     upstreamMessage: redactDiagnosticMessage(
-      error.upstreamMessage || ""
+      error?.upstreamMessage || ""
     ),
     retryable: isRetryable(error)
   };
-}
-
-function redactDiagnosticMessage(value) {
-  return safeString(
-    value,
-    LIMITS.errorMessage
-  )
-    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
-    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
 }
 
 /* =========================================================
@@ -1127,12 +1006,7 @@ function redactDiagnosticMessage(value) {
 ========================================================= */
 
 async function attemptProvider(
-  provider,
-  env,
-  system,
-  messages,
-  images,
-  taskType,
+  provider, env, system, messages, images, taskType,
   timeout = LIMITS.timeout
 ) {
   const calls = {
@@ -1151,16 +1025,10 @@ async function attemptProvider(
 
   try {
     const result = await call(
-      env,
-      system,
-      messages,
-      images,
-      taskType,
-      timeout
+      env, system, messages, images, taskType, timeout
     );
 
     result.providerLatencyMs = now() - started;
-
     return result;
 
   } catch (error) {
@@ -1173,11 +1041,7 @@ async function attemptProvider(
    SMART PROVIDER ROUTING
 ========================================================= */
 
-function getProviderOrder(
-  requested,
-  preferred,
-  env
-) {
+function getProviderOrder(requested, preferred, env) {
   const available = {
     gemini: !!env.GEMINI_API_KEY,
     openai: !!env.OPENAI_API_KEY,
@@ -1186,8 +1050,8 @@ function getProviderOrder(
 
   const first = [
     "gemini",
-    "openrouter",
-    "openai"
+    "openai",
+    "openrouter"
   ].includes(requested)
     ? requested
     : preferred;
@@ -1208,11 +1072,7 @@ function getProviderOrder(
 ========================================================= */
 
 async function reviewAnswer(
-  provider,
-  env,
-  originalQuestion,
-  draft,
-  taskType
+  provider, env, originalQuestion, draft, taskType
 ) {
   const reviewSystem = `
 You are the NEXUS AI quality review engine.
@@ -1249,10 +1109,7 @@ TASK CATEGORY:
 ${taskType}
 
 ORIGINAL USER REQUEST:
-${safeString(
-  originalQuestion,
-  LIMITS.messageChars
-)}
+${safeString(originalQuestion, LIMITS.messageChars)}
 
 DRAFT ANSWER:
 ${safeString(draft, 12000)}
@@ -1264,12 +1121,7 @@ Review and return the corrected final answer.
     provider,
     env,
     reviewSystem,
-    [
-      {
-        role: "user",
-        content: reviewPrompt
-      }
-    ],
+    [{ role: "user", content: reviewPrompt }],
     [],
     "general",
     LIMITS.reviewTimeout
@@ -1293,9 +1145,7 @@ function appendSources(reply, sources) {
     )
     .join("\n");
 
-  return reply +
-    "\n\n**स्रोत (Sources):**\n" +
-    list;
+  return reply + "\n\n**स्रोत (Sources):**\n" + list;
 }
 
 /* =========================================================
@@ -1317,7 +1167,8 @@ export async function onRequestPost({ request, env }) {
       if (!/^[\x20-\x7E]+$/.test(requiredCode)) {
         return json({
           error: "ACCESS_CODE_CONFIG_INVALID",
-          nexusVersion: VERSION
+          nexusVersion: VERSION,
+          engine: ENGINE
         }, 500);
       }
 
@@ -1329,7 +1180,8 @@ export async function onRequestPost({ request, env }) {
       if (suppliedCode !== requiredCode) {
         return json({
           error: "ACCESS_DENIED",
-          nexusVersion: VERSION
+          nexusVersion: VERSION,
+          engine: ENGINE
         }, 401);
       }
     }
@@ -1345,7 +1197,9 @@ export async function onRequestPost({ request, env }) {
       contentLength > LIMITS.body
     ) {
       return json({
-        error: "REQUEST_TOO_LARGE"
+        error: "REQUEST_TOO_LARGE",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 413);
     }
 
@@ -1357,7 +1211,9 @@ export async function onRequestPost({ request, env }) {
 
     if (actualBytes > LIMITS.body) {
       return json({
-        error: "REQUEST_TOO_LARGE"
+        error: "REQUEST_TOO_LARGE",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 413);
     }
 
@@ -1367,7 +1223,9 @@ export async function onRequestPost({ request, env }) {
       body = JSON.parse(rawBody);
     } catch {
       return json({
-        error: "INVALID_JSON"
+        error: "INVALID_JSON",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 400);
     }
 
@@ -1377,7 +1235,9 @@ export async function onRequestPost({ request, env }) {
       Array.isArray(body)
     ) {
       return json({
-        error: "INVALID_REQUEST_BODY"
+        error: "INVALID_REQUEST_BODY",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 400);
     }
 
@@ -1390,7 +1250,9 @@ export async function onRequestPost({ request, env }) {
 
     if (!ALLOWED_PROVIDERS.includes(requestedProvider)) {
       return json({
-        error: "INVALID_PROVIDER"
+        error: "INVALID_PROVIDER",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 400);
     }
 
@@ -1400,39 +1262,42 @@ export async function onRequestPost({ request, env }) {
 
     if (!messages.length) {
       return json({
-        error: "EMPTY_MESSAGES"
+        error: "EMPTY_MESSAGES",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 400);
     }
 
     const totalChars = messages.reduce(
-      (sum, message) =>
-        sum + message.content.length,
+      (sum, message) => sum + message.content.length,
       0
     );
 
     if (totalChars > LIMITS.totalChars) {
       return json({
-        error: "MESSAGE_LIMIT_EXCEEDED"
+        error: "MESSAGE_LIMIT_EXCEEDED",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 413);
     }
 
-    if (
-      messages[messages.length - 1].role !== "user"
-    ) {
+    if (messages[messages.length - 1].role !== "user") {
       return json({
-        error: "LAST_MESSAGE_MUST_BE_USER"
+        error: "LAST_MESSAGE_MUST_BE_USER",
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 400);
     }
 
     /* IMAGE PROCESSING */
 
-    const attachmentResult = getAttachments(
-      body.attachments
-    );
+    const attachmentResult = getAttachments(body.attachments);
 
     if (attachmentResult.error) {
       return json({
-        error: attachmentResult.error
+        error: attachmentResult.error,
+        nexusVersion: VERSION,
+        engine: ENGINE
       }, 400);
     }
 
@@ -1440,15 +1305,9 @@ export async function onRequestPost({ request, env }) {
 
     /* TASK CLASSIFICATION */
 
-    const taskType = classifyTask(
-      messages,
-      body.taskMode
-    );
+    const taskType = classifyTask(messages, body.taskMode);
 
-    const system = makeSystem(
-      body.memory,
-      taskType
-    );
+    const system = makeSystem(body.memory, taskType);
 
     /* PROVIDER PREFERENCE */
 
@@ -1475,7 +1334,7 @@ export async function onRequestPost({ request, env }) {
       }, 503);
     }
 
-    /* FIRST RESPONSE */
+    /* PROVIDER EXECUTION */
 
     let result = null;
     let fallbackUsed = false;
@@ -1483,11 +1342,7 @@ export async function onRequestPost({ request, env }) {
     const diagnostics = [];
     const providerAttempts = [];
 
-    for (
-      let index = 0;
-      index < providers.length;
-      index++
-    ) {
+    for (let index = 0; index < providers.length; index++) {
       const provider = providers[index];
       const attemptStarted = now();
 
@@ -1512,22 +1367,19 @@ export async function onRequestPost({ request, env }) {
         break;
 
       } catch (error) {
-        diagnostics.push(
-          safeDiagnostic(provider, error)
-        );
+        diagnostics.push(safeDiagnostic(provider, error));
 
         providerAttempts.push({
           provider,
           status: "failed",
           latencyMs: now() - attemptStarted,
-          code: safeString(
-            error.code || "PROVIDER_FAILED",
-            120
-          ),
+          code: safeString(error.code || "PROVIDER_FAILED", 120),
           httpStatus: Number(error.status) || 0
         });
       }
     }
+
+    /* ALL PROVIDERS FAILED */
 
     if (!result) {
       return json({
@@ -1539,13 +1391,17 @@ export async function onRequestPost({ request, env }) {
         diagnostics,
         providerAttempts,
         fallbackUsed: false,
+        selfEvaluated: false,
+        reviewApplied: false,
+        reviewStatus: "not_completed",
         clientLatencyMs: now() - requestStarted,
         nexusVersion: VERSION,
-        engine: ENGINE
+        engine: ENGINE,
+        reasoningMode: ENGINE
       }, 502);
     }
 
-    /* ADAPTIVE SELF EVALUATION */
+    /* SELF EVALUATION */
 
     let selfEvaluated = false;
     let reviewApplied = false;
@@ -1566,18 +1422,11 @@ export async function onRequestPost({ request, env }) {
           taskType
         );
 
-        if (
-          typeof reviewed === "string" &&
-          reviewed.trim()
-        ) {
+        if (typeof reviewed === "string" && reviewed.trim()) {
           selfEvaluated = true;
           finalReply = reviewed.trim();
-
-          reviewApplied =
-            finalReply !== result.reply.trim();
-
+          reviewApplied = finalReply !== result.reply.trim();
           reviewStatus = "completed";
-
         } else {
           reviewStatus = "failed";
         }
@@ -1586,13 +1435,10 @@ export async function onRequestPost({ request, env }) {
         reviewStatus = "failed";
 
         diagnostics.push(
-          safeDiagnostic(
-            result.provider + "_review",
-            error
-          )
+          safeDiagnostic(result.provider + "_review", error)
         );
 
-        // Preserve the original answer if review fails.
+        // Original answer is preserved.
         finalReply = result.reply;
       }
     }
@@ -1603,10 +1449,7 @@ export async function onRequestPost({ request, env }) {
       ? result.sources
       : [];
 
-    finalReply = appendSources(
-      finalReply,
-      sources
-    );
+    finalReply = appendSources(finalReply, sources);
 
     /* FINAL RESPONSE */
 
@@ -1622,11 +1465,7 @@ export async function onRequestPost({ request, env }) {
       vision: images.length > 0,
       imageCount: images.length,
 
-      taskMode: safeString(
-        body.taskMode || "auto",
-        40
-      ),
-
+      taskMode: safeString(body.taskMode || "auto", 40),
       taskType,
       reasoningMode: ENGINE,
 
@@ -1638,21 +1477,15 @@ export async function onRequestPost({ request, env }) {
 
       sources,
 
-      searchGrounded:
-        result.searchGrounded === true,
-
-      searchAttempted:
-        result.searchAttempted === true,
-
-      searchQueries:
-        result.searchQueries || [],
+      searchGrounded: result.searchGrounded === true,
+      searchAttempted: result.searchAttempted === true,
+      searchQueries: result.searchQueries || [],
 
       searchStatus: result.searchGrounded
         ? "grounded"
         : result.searchAttempted
           ? "searched_without_returned_sources"
-          : result.provider === "gemini" &&
-            taskType === "research"
+          : result.provider === "gemini" && taskType === "research"
             ? "no_grounding_metadata"
             : "not_used",
 
@@ -1660,18 +1493,15 @@ export async function onRequestPost({ request, env }) {
         ? "web_sources_returned_not_independently_verified"
         : "not_externally_verified",
 
-      providerLatencyMs:
-        result.providerLatencyMs || 0,
-
-      clientLatencyMs:
-        now() - requestStarted,
+      providerLatencyMs: result.providerLatencyMs || 0,
+      clientLatencyMs: now() - requestStarted,
 
       providerAttempts,
-
       diagnostics,
 
       nexusVersion: VERSION,
-      engine: ENGINE
+      engine: ENGINE,
+      engineVersion: VERSION
     });
 
   } catch (error) {
@@ -1679,24 +1509,19 @@ export async function onRequestPost({ request, env }) {
       error: "INTERNAL_SERVER_ERROR",
       message: "NEXUS could not process this request.",
 
-      diagnostics: [
-        {
-          provider: "backend",
-          code: safeString(
-            error?.code || "INTERNAL_ERROR",
-            120
-          ),
-          status: Number(error?.status) || 0,
-          upstreamMessage: "",
-          retryable: false
-        }
-      ],
+      diagnostics: [{
+        provider: "backend",
+        code: safeString(error?.code || "INTERNAL_ERROR", 120),
+        status: Number(error?.status) || 0,
+        upstreamMessage: "",
+        retryable: false
+      }],
 
-      clientLatencyMs:
-        now() - requestStarted,
+      clientLatencyMs: now() - requestStarted,
 
       nexusVersion: VERSION,
-      engine: ENGINE
+      engine: ENGINE,
+      engineVersion: VERSION
     }, 500);
   }
 }
