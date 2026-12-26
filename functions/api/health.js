@@ -3,12 +3,12 @@
 
 /* =========================================
    NEXUS AI
-   HEALTH API — VERSION 4.0
-   Compatible with SMART BALANCED ENGINE V8.0
+   HEALTH API — VERSION 4.1
+   Compatible with SMART BALANCED ENGINE V8.1
 ========================================= */
 
 const APP_VERSION = "4.0.0";
-const ENGINE_VERSION = "8.0.0";
+const ENGINE_VERSION = "8.1.0";
 const ENGINE = "SMART_BALANCED";
 
 export async function onRequestGet() {
@@ -46,7 +46,7 @@ export async function onRequestGet() {
 
     diagnostics: {
       healthApi: "operational",
-      chatEngine: "V8.0.0",
+      chatEngine: "V8.1.0",
       engineMode: ENGINE,
       timestamp: new Date().toISOString()
     }
