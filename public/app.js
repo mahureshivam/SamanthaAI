@@ -1513,11 +1513,12 @@
     activeController = controller;
 
     const startedAt = Date.now();
+    let timedOut = false;
 
-    const timeout = setTimeout(
-      () => controller.abort(),
-      LIMITS.requestTimeout
-    );
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, LIMITS.requestTimeout);
 
     try {
       const headers = {
@@ -1604,8 +1605,14 @@
       };
 
     } catch (error) {
-      if (controller.signal.aborted && error.name !== "AbortError") {
-        throw new DOMException("Request timed out", "AbortError");
+      if (timedOut) {
+        const timeoutError = new Error("Request timed out");
+        timeoutError.name = "ClientTimeoutError";
+        timeoutError.code = "CLIENT_TIMEOUT";
+        timeoutError.isClientTimeout = true;
+        timeoutError.timeoutMs = LIMITS.requestTimeout;
+        timeoutError.latencyMs = Date.now() - startedAt;
+        throw timeoutError;
       }
 
       throw error;
@@ -1861,9 +1868,21 @@
           ? `HTTP ${error.status}: ${error.message}`
           : error.message || "Connection error";
 
-        const diagnosticText = formatErrorDiagnostics(
-          error.serverData
-        );
+        const diagnosticText = error.isClientTimeout
+          ? (settings.developerMode
+            ? [
+                "",
+                "",
+                "**Developer Diagnostics**",
+                "- Error Type: CLIENT_TIMEOUT",
+                `- Timeout Duration: ${error.timeoutMs} ms`,
+                `- Actual Latency: ${error.latencyMs} ms`,
+                "- Provider: Unknown (server response not received)",
+                "- Task Type: Not available",
+                "- Note: Provider-side cause cannot be confirmed from this timeout."
+              ].join("\n")
+            : "")
+          : formatErrorDiagnostics(error.serverData);
 
         const output =
           `माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\n` +
