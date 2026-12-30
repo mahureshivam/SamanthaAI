@@ -9,7 +9,7 @@
 
 (() => {
   const VERSION = "2.0.0";
-  const MODEL = "models/gemini-4-live";
+  const MODEL = "models/gemini-live-1";
   const TOKEN_URL = "/api/voice-token";
 
   const WS_URL =
@@ -221,16 +221,24 @@
       );
     }
 
-    const response = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Nexus-Access": accessCode
-      },
-      body: JSON.stringify({
-        purpose: "live-voice"
-      })
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let response;
+    try {
+      response = await fetch(TOKEN_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Nexus-Access": accessCode
+        },
+        body: JSON.stringify({
+          purpose: "live-voice"
+        }),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
 
     const data = await response.json().catch(() => ({}));
 
@@ -344,16 +352,15 @@
       return;
     }
 
-    console.log("NEXUS Google Event:", message);
+    console.debug("NEXUS Google event received.");
 
     if (message.error) {
-      const detail =
-        message.error.message ||
-        JSON.stringify(message.error);
-
-      setStatus("Google Error: " + detail, "error");
-      console.error("Google Live Error:", message.error);
-
+      console.error("Google Live Error:", {
+        code: message.error.code || "UNKNOWN",
+        status: message.error.status || ""
+      });
+      endSession();
+      setStatus("Google Live सेवा में त्रुटि हुई। कृपया दोबारा कोशिश करें।", "error");
       return;
     }
 
@@ -575,7 +582,7 @@
 
       /* Microphone permission */
 
-      mediaStream = await navigator.mediaDevices.getUserMedia({
+      const acquiredStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           echoCancellation: true,
@@ -584,7 +591,12 @@
         }
       });
 
-      if (thisSession !== sessionNumber) return;
+      if (thisSession !== sessionNumber) {
+        acquiredStream.getTracks().forEach(track => track.stop());
+        return;
+      }
+
+      mediaStream = acquiredStream;
 
       /* Audio context */
 
@@ -610,6 +622,16 @@
         WS_URL + "?access_token=" + encodeURIComponent(token);
 
       socket = new WebSocket(url);
+
+      connectionTimer = setTimeout(() => {
+        if (!setupReady && thisSession === sessionNumber) {
+          endSession();
+          setStatus(
+            "Google Live कनेक्शन Timeout हुआ। कृपया दोबारा कोशिश करें।",
+            "error"
+          );
+        }
+      }, 20000);
 
       socket.onopen = () => {
         if (thisSession !== sessionNumber) return;
@@ -653,20 +675,7 @@
           throw new Error("Google Setup Message भेजा नहीं जा सका।");
         }
 
-        connectionTimer = setTimeout(() => {
-          if (!setupReady && thisSession === sessionNumber) {
-            setStatus(
-              "Google Setup Timeout: Server ने Setup स्वीकार नहीं किया।",
-              "error"
-            );
 
-            console.error(
-              "NEXUS: No setupComplete received within 15 seconds."
-            );
-
-            endSession();
-          }
-        }, 15000);
       };
 
       socket.onmessage = event => {
@@ -742,7 +751,9 @@
       }
 
     } finally {
-      starting = false;
+      if (thisSession === sessionNumber) {
+        starting = false;
+      }
     }
   }
 

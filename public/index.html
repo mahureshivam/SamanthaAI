@@ -50,8 +50,8 @@
         <span class="brand-subtitle">PERSONAL INTELLIGENCE</span>
       </div>
       <div class="topbar-indicator">
-        <span class="online-dot"></span>
-        <span>Online</span>
+        <span class="online-dot" id="networkStatusDot"></span>
+        <span id="networkStatusLabel" aria-live="polite">Checking connection…</span>
       </div>
     </div>
 
@@ -234,6 +234,10 @@
         <span class="drawer-icon">◷</span> Chat History
       </button>
 
+      <button id="openTasksBtn" class="drawer-item" type="button">
+        <span class="drawer-icon">✓</span> My Tasks
+      </button>
+
       <button id="drawerLiveVoiceBtn" class="drawer-item" type="button">
         <span class="drawer-icon">🎧</span> Live Voice Conversation
       </button>
@@ -400,6 +404,23 @@
     </div>
   </dialog>
 
+  <dialog id="tasksDialog" class="nexus-dialog tasks-dialog">
+    <div class="dialog-heading">
+      <div class="dialog-kicker">YOUR WORKSPACE</div>
+      <h2>✓ My Tasks</h2>
+      <p>आपके सेव किए गए काम Cloudflare D1 में सुरक्षित हैं।</p>
+    </div>
+    <div class="tasks-toolbar">
+      <button id="refreshTasksBtn" type="button">↻ Refresh</button>
+      <button id="addTaskBtn" class="primary-btn" type="button">＋ Add Task</button>
+    </div>
+    <div id="tasksStatus" class="tasks-status" role="status">Tasks लोड हो रहे हैं…</div>
+    <div id="tasksList" class="tasks-list"></div>
+    <div class="dialog-actions">
+      <button id="closeTasksBtn" type="button">Close</button>
+    </div>
+  </dialog>
+
   <dialog id="memoryDialog" class="nexus-dialog">
     <div class="dialog-heading">
       <div class="dialog-kicker">PERSONALIZATION</div>
@@ -420,6 +441,6 @@
 </div>
 
 <script src="/app.js"></script>
-  <script src="live-voice.js"></script>
+  <script src="/live-voice.js"></script>
 </body>
 </html>

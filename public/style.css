@@ -209,6 +209,11 @@ select:focus-visible {
   box-shadow: 0 0 11px rgba(53,223,161,.7);
 }
 
+.online-dot.is-offline {
+  background: var(--danger, #ff657a);
+  box-shadow: none;
+}
+
 /* ICON BUTTONS */
 
 .icon-btn {
@@ -1793,3 +1798,29 @@ dialog button:hover {
     animation: none !important;
   }
 }
+
+
+/* Cloud task management */
+.message-actions .message-save-task {
+  border-color: rgba(54,217,255,.32);
+  color: var(--accent);
+  background: rgba(54,217,255,.08);
+}
+.tasks-dialog { width: min(680px, calc(100vw - 24px)); max-height: min(86vh, 760px); overflow-y: auto; }
+.tasks-toolbar { display:flex; justify-content:space-between; gap:10px; margin: 12px 0; }
+.tasks-toolbar button, .task-controls button { min-height:38px; padding:8px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,.04); color:var(--text); font-weight:700; }
+.tasks-toolbar .primary-btn { background:var(--accent); color:#06111c; border-color:transparent; }
+.tasks-status { margin:10px 0; color:var(--muted); font-size:13px; }
+.tasks-status.error { color:#ff8294; }
+.tasks-list { display:grid; gap:10px; }
+.task-card { padding:14px; border:1px solid var(--border); border-radius:14px; background:rgba(10,20,38,.75); }
+.task-card-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.task-card-top strong { overflow-wrap:anywhere; }
+.task-status { flex:none; padding:4px 8px; border-radius:20px; background:rgba(54,217,255,.1); color:var(--accent); font-size:11px; }
+.status-completed { background:rgba(45,205,135,.12); color:#65dfaa; }
+.task-description { max-height:150px; overflow:auto; margin:10px 0; color:var(--muted); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.task-controls { display:flex; flex-wrap:wrap; gap:7px; margin-top:12px; }
+.task-controls .task-delete { color:#ff8294; }
+.task-card.is-complete strong { text-decoration:line-through; opacity:.7; }
+.tasks-empty { padding:22px 14px; text-align:center; color:var(--muted); border:1px dashed var(--border); border-radius:14px; line-height:1.6; }
+@media (max-width:600px) { .tasks-dialog { padding:18px 14px; } .task-card-top { flex-direction:column; gap:7px; } }

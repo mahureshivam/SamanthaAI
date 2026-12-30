@@ -1,0 +1,5 @@
+-- Retired duplicate migration.
+-- The initial schema is defined in 0001_tasks.sql.
+-- This file intentionally performs no schema changes because CREATE TABLE IF NOT EXISTS
+-- cannot add missing columns or constraints to tables that already exist.
+-- Inspect the live D1 schema before authoring any additive migration.

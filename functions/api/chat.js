@@ -13,7 +13,7 @@ const VERSION = "8.1.0";
 const ENGINE = "SMART_BALANCED";
 
 const LIMITS = {
-  body: 20_000_000,
+  body: 26_000_000,
   messages: 16,
   messageChars: 10_000,
   totalChars: 35_000,
@@ -25,6 +25,8 @@ const LIMITS = {
   reviewTimeout: 7_000,
   errorMessage: 1200
 };
+
+const PROVIDER_BUDGET_MS = 45_000;
 
 const ALLOWED_PROVIDERS = [
   "hybrid",
@@ -59,6 +61,46 @@ function json(data, status = 200) {
   });
 }
 
+async function readBodyLimited(request, maxBytes) {
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    const error = new Error("REQUEST_TOO_LARGE");
+    error.code = "REQUEST_TOO_LARGE";
+    throw error;
+  }
+
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        const error = new Error("REQUEST_TOO_LARGE");
+        error.code = "REQUEST_TOO_LARGE";
+        throw error;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 function safeString(value, max = 10000) {
   return typeof value === "string"
     ? value.slice(0, max)
@@ -67,6 +109,16 @@ function safeString(value, max = 10000) {
 
 function now() {
   return Date.now();
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  let diff = left.length ^ right.length;
+  const size = Math.max(left.length, right.length);
+  for (let i = 0; i < size; i++) diff |= (left[i] || 0) ^ (right[i] || 0);
+  return diff === 0;
 }
 
 function makeError(code, status = 0, message = "") {
@@ -429,7 +481,7 @@ ${cleanMemory}
    MESSAGE VALIDATION
 ========================================================= */
 
-function cleanMessages(input) {
+function cleanMessages(input, allowEmptyUser = false) {
   if (!Array.isArray(input)) return [];
 
   return input.slice(-LIMITS.messages)
@@ -445,7 +497,10 @@ function cleanMessages(input) {
         LIMITS.messageChars
       )
     }))
-    .filter(item => item.content.trim());
+    .filter((item, index, items) =>
+      item.content.trim() ||
+      (allowEmptyUser && index === items.length - 1 && item.role === "user")
+    );
 }
 
 /* =========================================================
@@ -476,6 +531,36 @@ function decodeImageData(value) {
   }
 
   return data;
+}
+
+function imageSignatureMatches(mime, base64) {
+  try {
+    const binary = atob(base64.slice(0, 32));
+    const bytes = Array.from(binary, char => char.charCodeAt(0));
+
+    if (mime === "image/png") {
+      return bytes.length >= 8 &&
+        bytes[0] === 0x89 && bytes[1] === 0x50 &&
+        bytes[2] === 0x4E && bytes[3] === 0x47 &&
+        bytes[4] === 0x0D && bytes[5] === 0x0A &&
+        bytes[6] === 0x1A && bytes[7] === 0x0A;
+    }
+
+    if (mime === "image/jpeg" || mime === "image/jpg") {
+      return bytes.length >= 3 &&
+        bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF;
+    }
+
+    if (mime === "image/webp") {
+      return bytes.length >= 12 &&
+        String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
+        String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function getAttachments(input) {
@@ -510,7 +595,7 @@ function getAttachments(input) {
       ""
     );
 
-    if (!data) {
+    if (!data || !imageSignatureMatches(mime, data)) {
       return { images: [], error: "INVALID_IMAGE_DATA" };
     }
 
@@ -1108,8 +1193,8 @@ RULES:
 TASK CATEGORY:
 ${taskType}
 
-ORIGINAL USER REQUEST:
-${safeString(originalQuestion, LIMITS.messageChars)}
+CONVERSATION CONTEXT:
+${safeString(originalQuestion, LIMITS.totalChars)}
 
 DRAFT ANSWER:
 ${safeString(draft, 12000)}
@@ -1161,7 +1246,15 @@ export async function onRequestPost({ request, env }) {
     const requiredCode = safeString(
       env.SAMANTHA_ACCESS_CODE,
       500
-    );
+    ).trim();
+
+    if (!requiredCode) {
+      return json({
+        error: "ACCESS_CONTROL_NOT_CONFIGURED",
+        nexusVersion: VERSION,
+        engine: ENGINE
+      }, 503);
+    }
 
     if (requiredCode) {
       if (!/^[\x20-\x7E]+$/.test(requiredCode)) {
@@ -1177,7 +1270,7 @@ export async function onRequestPost({ request, env }) {
         request.headers.get("X-Samantha-Access") ||
         "";
 
-      if (suppliedCode !== requiredCode) {
+      if (!constantTimeEqual(suppliedCode, requiredCode)) {
         return json({
           error: "ACCESS_DENIED",
           nexusVersion: VERSION,
@@ -1186,35 +1279,28 @@ export async function onRequestPost({ request, env }) {
       }
     }
 
-    /* REQUEST SIZE */
-
-    const contentLength = Number(
-      request.headers.get("Content-Length") || 0
-    );
-
-    if (
-      Number.isFinite(contentLength) &&
-      contentLength > LIMITS.body
-    ) {
+    const contentType = request.headers.get("Content-Type") || "";
+    if (!contentType.toLowerCase().includes("application/json")) {
       return json({
-        error: "REQUEST_TOO_LARGE",
+        error: "JSON_REQUIRED",
         nexusVersion: VERSION,
         engine: ENGINE
-      }, 413);
+      }, 415);
     }
 
-    const rawBody = await request.text();
+    /* REQUEST SIZE */
 
-    const actualBytes = new TextEncoder()
-      .encode(rawBody)
-      .byteLength;
-
-    if (actualBytes > LIMITS.body) {
+    let rawBody;
+    try {
+      rawBody = await readBodyLimited(request, LIMITS.body);
+    } catch (error) {
       return json({
-        error: "REQUEST_TOO_LARGE",
+        error: error?.code === "REQUEST_TOO_LARGE"
+          ? "REQUEST_TOO_LARGE"
+          : "REQUEST_BODY_READ_FAILED",
         nexusVersion: VERSION,
         engine: ENGINE
-      }, 413);
+      }, error?.code === "REQUEST_TOO_LARGE" ? 413 : 400);
     }
 
     let body;
@@ -1256,9 +1342,30 @@ export async function onRequestPost({ request, env }) {
       }, 400);
     }
 
+    /* IMAGE PROCESSING */
+
+    const attachmentResult = getAttachments(body.attachments);
+
+    if (attachmentResult.error) {
+      return json({
+        error: attachmentResult.error,
+        nexusVersion: VERSION,
+        engine: ENGINE
+      }, 400);
+    }
+
+    const images = attachmentResult.images;
+
     /* MESSAGE VALIDATION */
 
-    const messages = cleanMessages(body.messages);
+    const messages = cleanMessages(body.messages, images.length > 0);
+
+    if (!messages.length && images.length) {
+      messages.push({
+        role: "user",
+        content: "Please analyze the attached image or images and describe what is visible."
+      });
+    }
 
     if (!messages.length) {
       return json({
@@ -1266,6 +1373,19 @@ export async function onRequestPost({ request, env }) {
         nexusVersion: VERSION,
         engine: ENGINE
       }, 400);
+    }
+
+    if (messages[messages.length - 1].role !== "user") {
+      return json({
+        error: "LAST_MESSAGE_MUST_BE_USER",
+        nexusVersion: VERSION,
+        engine: ENGINE
+      }, 400);
+    }
+
+    if (!messages[messages.length - 1].content.trim() && images.length) {
+      messages[messages.length - 1].content =
+        "Please analyze the attached image or images and describe what is visible.";
     }
 
     const totalChars = messages.reduce(
@@ -1280,28 +1400,6 @@ export async function onRequestPost({ request, env }) {
         engine: ENGINE
       }, 413);
     }
-
-    if (messages[messages.length - 1].role !== "user") {
-      return json({
-        error: "LAST_MESSAGE_MUST_BE_USER",
-        nexusVersion: VERSION,
-        engine: ENGINE
-      }, 400);
-    }
-
-    /* IMAGE PROCESSING */
-
-    const attachmentResult = getAttachments(body.attachments);
-
-    if (attachmentResult.error) {
-      return json({
-        error: attachmentResult.error,
-        nexusVersion: VERSION,
-        engine: ENGINE
-      }, 400);
-    }
-
-    const images = attachmentResult.images;
 
     /* TASK CLASSIFICATION */
 
@@ -1344,39 +1442,57 @@ export async function onRequestPost({ request, env }) {
 
     for (let index = 0; index < providers.length; index++) {
       const provider = providers[index];
-      const attemptStarted = now();
+      let retryCount = 0;
 
-      try {
-        result = await attemptProvider(
-          provider,
-          env,
-          system,
-          messages,
-          images,
-          taskType,
-          LIMITS.timeout
-        );
+      while (true) {
+        const remainingBudget = PROVIDER_BUDGET_MS - (now() - requestStarted);
+        if (remainingBudget <= 0) break;
 
-        providerAttempts.push({
-          provider,
-          status: "success",
-          latencyMs: now() - attemptStarted
-        });
+        const attemptStarted = now();
 
-        fallbackUsed = index > 0;
-        break;
+        try {
+          result = await attemptProvider(
+            provider,
+            env,
+            system,
+            messages,
+            images,
+            taskType,
+            Math.min(LIMITS.timeout, remainingBudget)
+          );
 
-      } catch (error) {
-        diagnostics.push(safeDiagnostic(provider, error));
+          providerAttempts.push({
+            provider,
+            status: "success",
+            retryCount,
+            latencyMs: now() - attemptStarted
+          });
 
-        providerAttempts.push({
-          provider,
-          status: "failed",
-          latencyMs: now() - attemptStarted,
-          code: safeString(error.code || "PROVIDER_FAILED", 120),
-          httpStatus: Number(error.status) || 0
-        });
+          fallbackUsed = index > 0;
+          break;
+
+        } catch (error) {
+          diagnostics.push(safeDiagnostic(provider, error));
+
+          providerAttempts.push({
+            provider,
+            status: "failed",
+            retryCount,
+            latencyMs: now() - attemptStarted,
+            code: safeString(error.code || "PROVIDER_FAILED", 120),
+            httpStatus: Number(error.status) || 0
+          });
+
+          if (retryCount === 0 && isRetryable(error)) {
+            retryCount++;
+            continue;
+          }
+
+          break;
+        }
       }
+
+      if (result || now() - requestStarted >= PROVIDER_BUDGET_MS) break;
     }
 
     /* ALL PROVIDERS FAILED */
@@ -1417,7 +1533,10 @@ export async function onRequestPost({ request, env }) {
         const reviewed = await reviewAnswer(
           result.provider,
           env,
-          messages[messages.length - 1].content,
+          messages.map(message =>
+            (message.role === "assistant" ? "ASSISTANT: " : "USER: ") +
+            message.content
+          ).join("\n\n"),
           result.reply,
           taskType
         );

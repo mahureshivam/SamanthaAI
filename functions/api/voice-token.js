@@ -3,11 +3,11 @@
 
 /* ==========================================
    NEXUS AI — LIVE VOICE TOKEN API
-   Gemini 4 Live | Free-tier legacy API
+   Gemini Live 1 | Ephemeral token API
 ========================================== */
 
 const VERSION = "1.1.0";
-const MODEL = "models/gemini-4-live";
+const MODEL = "models/gemini-live-1";
 
 const GOOGLE_TOKEN_URL =
   "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
@@ -32,19 +32,51 @@ function json(data, status = 200) {
 }
 
 function safeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") {
-    return false;
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  let diff = left.length ^ right.length;
+  const size = Math.max(left.length, right.length);
+  for (let i = 0; i < size; i++) {
+    diff |= (left[i] || 0) ^ (right[i] || 0);
   }
+  return diff === 0;
+}
 
-  if (a.length !== b.length) return false;
-
-  let result = 0;
-
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+async function readBodyLimited(request, maxBytes) {
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    const error = new Error("REQUEST_TOO_LARGE");
+    error.code = "REQUEST_TOO_LARGE";
+    throw error;
   }
-
-  return result === 0;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        const error = new Error("REQUEST_TOO_LARGE");
+        error.code = "REQUEST_TOO_LARGE";
+        throw error;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 function getAccessCode(request) {
@@ -66,8 +98,12 @@ export async function onRequestPost({ request, env }) {
       }, 403);
     }
 
-    const apiKey = env.GEMINI_API_KEY;
-    const serverAccessCode = env.SAMANTHA_ACCESS_CODE;
+    const apiKey = typeof env.GEMINI_API_KEY === "string"
+      ? env.GEMINI_API_KEY.trim()
+      : "";
+    const serverAccessCode = typeof env.SAMANTHA_ACCESS_CODE === "string"
+      ? env.SAMANTHA_ACCESS_CODE.trim()
+      : "";
 
     if (!apiKey || !serverAccessCode) {
       return json({
@@ -90,6 +126,30 @@ export async function onRequestPost({ request, env }) {
         success: false,
         error: "JSON request required."
       }, 415);
+    }
+
+    let requestBody;
+    try {
+      requestBody = JSON.parse(await readBodyLimited(request, 4096));
+    } catch (error) {
+      return json({
+        success: false,
+        error: error?.code === "REQUEST_TOO_LARGE"
+          ? "REQUEST_TOO_LARGE"
+          : "INVALID_JSON"
+      }, error?.code === "REQUEST_TOO_LARGE" ? 413 : 400);
+    }
+
+    if (
+      !requestBody ||
+      typeof requestBody !== "object" ||
+      Array.isArray(requestBody) ||
+      requestBody.purpose !== "live-voice"
+    ) {
+      return json({
+        success: false,
+        error: "INVALID_TOKEN_PURPOSE"
+      }, 400);
     }
 
     const now = Date.now();
@@ -127,16 +187,22 @@ export async function onRequestPost({ request, env }) {
       }
     };
 
-    const googleResponse = await fetch(GOOGLE_TOKEN_URL, {
-      method: "POST",
-
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
-
-      body: JSON.stringify(tokenPayload)
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let googleResponse;
+    try {
+      googleResponse = await fetch(GOOGLE_TOKEN_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        body: JSON.stringify(tokenPayload),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
 
     const googleData = await googleResponse.json().catch(() => ({}));
 
@@ -145,8 +211,7 @@ export async function onRequestPost({ request, env }) {
         success: false,
         error: "Google Live token generation failed.",
         status: googleResponse.status,
-        details: googleData?.error?.message ||
-          "Google API rejected the request."
+        details: "Google API rejected the token request. Check server-side provider configuration and logs."
       }, 502);
     }
 
@@ -168,12 +233,14 @@ export async function onRequestPost({ request, env }) {
     });
 
   } catch (error) {
-    console.error("NEXUS Live Token Error:", error);
+    console.error("NEXUS Live Token Error:", error?.name || "UnknownError");
 
     return json({
       success: false,
-      error: "Live Voice service temporarily unavailable."
-    }, 500);
+      error: error?.name === "AbortError"
+        ? "LIVE_TOKEN_TIMEOUT"
+        : "Live Voice service temporarily unavailable."
+    }, error?.name === "AbortError" ? 504 : 500);
   }
 }
 

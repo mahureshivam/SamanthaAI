@@ -3,17 +3,18 @@
 
 /* =========================================
    NEXUS AI
-   SERVICE WORKER — VERSION 3.3.0
+   SERVICE WORKER — VERSION 3.4.0
 ========================================= */
 
 const CACHE_PREFIX = "nexus-ai-";
-const CACHE_NAME = "nexus-ai-v3-3";
+const CACHE_NAME = "nexus-ai-v3-7";
 
 const APP_FILES = [
   "/",
   "/index.html",
   "/style.css",
   "/app.js",
+  "/live-voice.js",
   "/manifest.webmanifest",
   "/icon-192.png",
   "/icon-512.png"
@@ -25,22 +26,8 @@ self.addEventListener("install", event => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-
-      await Promise.all(
-        APP_FILES.map(async file => {
-          try {
-            const response = await fetch(file, {
-              cache: "reload"
-            });
-
-            if (response.ok) {
-              await cache.put(file, response);
-            }
-          } catch (error) {
-            // Continue if an optional file is unavailable.
-          }
-        })
-      );
+      // Do not activate an incomplete offline shell.
+      await cache.addAll(APP_FILES);
 
       await self.skipWaiting();
     })()

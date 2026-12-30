@@ -1,41 +1,46 @@
-# Samantha AI Ultimate v2.1
+# NEXUS AI — प्रोजेक्ट गाइड
 
-यह v2.1, v2.0 foundation का reliability-focused upgrade है। यह Web/PWA + Cloud backend + शुरुआती Capacitor Android shell के लिए बनाया गया है।
+यह प्रोजेक्ट Cloudflare Pages Functions और D1 के साथ चलने वाला Hindi-first AI Assistant PWA है।
 
-## v2.1 में क्या नया है
-- **Local Memory Center:** उपयोगकर्ता अपनी यादें/निर्देश जोड़, देख और हटा सकता है। Memory इसी browser के localStorage में रहती है।
-- **Plan Mode:** मॉडल को task plan, prerequisites, risks और first action देने के लिए निर्देशित करता है। यह अपने-आप external actions execute नहीं करता।
-- **Image input foundation:** JPG/PNG/WebP image को OpenAI-compatible या Gemini vision-capable model तक भेज सकता है। चुना हुआ model vision support करता हो और provider key configured होनी चाहिए।
-- **Text file input:** TXT, MD, CSV, JSON, HTML और LOG files पढ़कर chat context में जोड़ता है। PDF parsing अभी शामिल नहीं है।
-- **Chat export:** conversation JSON file के रूप में export की जा सकती है।
-- **Voice:** browser speech recognition और text-to-speech, voice selection और stop voice.
-- **Hybrid AI routing:** Gemini और OpenAI-compatible provider के बीच automatic fallback (दूसरी key configured होने पर)।
-- **Transient error retry:** 429/5xx/network errors पर सीमित exponential backoff और jitter के साथ retry.
-- **Provider diagnostics:** API error response में provider failure detail और health endpoint में configured-provider flags.
-- **Health endpoint:** `/api/health` में provider/configuration flags और capability/limitation summary.
-- **Server-side secrets:** provider API keys browser code में नहीं रखी जातीं।
+## उपलब्ध सुविधाएँ
+- Gemini, OpenAI-compatible और OpenRouter Provider Routing
+- Text Chat और supported vision models के साथ Image Understanding
+- PDF, DOCX, TXT, CSV, MD, JSON और XML document extraction
+- Browser Speech Recognition और Text-to-Speech
+- वैकल्पिक Gemini Live Voice (इसके लिए Live API access और सही server configuration आवश्यक है)
+- Browser localStorage में Chat History और Personal Memory
+- Cloudflare D1 में Task Management
+- PWA app-shell offline caching
 
-## Install / Deploy
-1. ZIP extract करें।
-2. पूरे `SamanthaAI_Ultimate_v2.1` folder के अंदर की सभी files GitHub repository की root में upload करें। Folder के अंदर extra nested project folder न बनाएं।
-3. Cloudflare Pages को उसी GitHub repository से connect करें।
-4. Framework preset `None`, build command खाली, output directory `public` रखें।
-5. `docs/DEPLOY_HI.md` के अनुसार Cloudflare secrets सेट करें और deploy करें।
+## जरूरी Cloudflare Secrets
+Cloudflare Pages → Settings → Environment variables में server-side secrets के रूप में सेट करें:
+- `SAMANTHA_ACCESS_CODE` — Chat, Search, Tasks और Live Voice API के लिए जरूरी
+- `GEMINI_API_KEY` — Gemini, Search और Live Voice के लिए जरूरी
+- `OPENAI_API_KEY` — वैकल्पिक
+- `OPENROUTER_API_KEY` — वैकल्पिक
+- वैकल्पिक model settings: `GEMINI_MODEL`, `OPENAI_MODEL`, `OPENROUTER_MODEL`
+- `OPENAI_BASE_URL` केवल trusted HTTPS OpenAI-compatible endpoint के लिए
 
-## जरूरी सीमाएँ — ईमानदार स्थिति
-यह अभी भी foundation/prototype है, all-capability finished AI नहीं।
-- Offline mode में असली on-device LLM bundled नहीं है; केवल छोटे rule-based replies हैं।
-- Memory local browser storage में है; encrypted cloud sync या multi-device sync नहीं है।
-- Plan Mode plans बनाता है; autonomous executor या external tool actions नहीं हैं।
-- Image understanding provider/model support पर निर्भर है।
-- Text file reader में PDF, DOCX, XLSX और scanned document parsing नहीं है।
-- Browser voice APIs हर browser/device में उपलब्ध नहीं होतीं।
-- Native Android actions, background wake word, notifications, calendar, SMS, calls और app control लागू नहीं हैं।
-- Shared access code prototype gate है, production-grade authentication नहीं।
+**Access Code चेतावनी:** Frontend इसे browser localStorage में रखता है ताकि बार-बार डालना न पड़े। यह prototype shared-code gate है, सुरक्षित user-account authentication नहीं। इसे अपना असली password न बनाएँ। Public launch से पहले Cloudflare WAF/rate limiting, spend alerts और proper user authentication लागू करें।
 
-## Security & privacy
-- `OPENAI_API_KEY`, `GEMINI_API_KEY` और `SAMANTHA_ACCESS_CODE` केवल Cloudflare Pages server-side Secrets में रखें।
-- Local memory को sensitive passwords, OTPs, bank details या निजी secrets के लिए इस्तेमाल न करें।
-- Local memory AI request के साथ server को भेजी जाती है ताकि जवाब में उसका उपयोग हो सके।
-- Chat history और memory browser localStorage में हैं; browser data clear होने पर मिट सकती हैं।
-- Production launch से पहले authentication, rate limiting, cost controls, privacy review और security testing आवश्यक हैं।
+## Deploy
+- Cloudflare Pages output directory: `public`
+- Build command खाली रखें
+- D1 binding का नाम `DB` होना चाहिए और `wrangler.toml` में सही database ID होनी चाहिए।
+
+## Database सावधानी
+- `migrations/0001_tasks.sql` शुरुआती schema है।
+- `0002_create_task_tables.sql` duplicate migration होने के कारण retire कर दी गई है।
+- Existing D1 database पर remote migration चलाने से पहले Cloudflare Dashboard में सभी tables, columns और migration history inspect करें और backup लें।
+- App को `nexus_tasks`, `nexus_task_steps` और `nexus_task_events` tables चाहिए।
+
+## Validation
+```bash
+npm install
+npm run check
+npm test
+```
+`npm run check` केवल JavaScript syntax जाँचता है। Tests चुने हुए regression scenarios cover करते हैं; live Cloudflare, D1 और Provider integration का विकल्प नहीं हैं।
+
+## Offline और Android सीमाएँ
+Offline में केवल app shell खुल सकता है। AI, Search, Tasks और Live Voice के लिए Internet जरूरी है। इस ZIP में `android/` Native Capacitor Project या signed AAB शामिल नहीं है। इसलिए यह अभी Play Store-ready Android build नहीं है। Android Termux पर Wrangler/Workerd CLI चलना समर्थित नहीं हो सकता; deploy के लिए Cloudflare Pages Git integration या Dashboard उपयोग करें।

@@ -19,15 +19,67 @@ function json(data, status = 200) {
   });
 }
 
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  let diff = left.length ^ right.length;
+  const size = Math.max(left.length, right.length);
+  for (let i = 0; i < size; i++) diff |= (left[i] || 0) ^ (right[i] || 0);
+  return diff === 0;
+}
+
 function clean(value, max = 2000) {
   return typeof value === "string"
     ? value.trim().slice(0, max)
     : "";
 }
 
+async function readBodyLimited(request, maxBytes) {
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    const error = new Error("REQUEST_TOO_LARGE");
+    error.code = "REQUEST_TOO_LARGE";
+    throw error;
+  }
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        const error = new Error("REQUEST_TOO_LARGE");
+        error.code = "REQUEST_TOO_LARGE";
+        throw error;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 export async function onRequestPost({ request, env }) {
   try {
     const requiredCode = clean(env.SAMANTHA_ACCESS_CODE, 500);
+
+    if (!requiredCode) {
+      return json({ error: "ACCESS_CONTROL_NOT_CONFIGURED" }, 503);
+    }
 
     if (requiredCode) {
       const supplied =
@@ -35,7 +87,7 @@ export async function onRequestPost({ request, env }) {
         request.headers.get("X-Samantha-Access") ||
         "";
 
-      if (supplied !== requiredCode) {
+      if (!constantTimeEqual(supplied, requiredCode)) {
         return json({ error: "ACCESS_DENIED" }, 401);
       }
     }
@@ -48,7 +100,32 @@ export async function onRequestPost({ request, env }) {
       }, 503);
     }
 
-    const body = await request.json();
+    const contentType = request.headers.get("Content-Type") || "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+      return json({ error: "JSON_REQUIRED" }, 415);
+    }
+
+    let rawBody;
+    try {
+      rawBody = await readBodyLimited(request, 64_000);
+    } catch (error) {
+      return json({
+        error: error?.code === "REQUEST_TOO_LARGE"
+          ? "REQUEST_TOO_LARGE"
+          : "REQUEST_BODY_READ_FAILED"
+      }, error?.code === "REQUEST_TOO_LARGE" ? 413 : 400);
+    }
+
+    let body;
+    try {
+      body = JSON.parse(rawBody);
+    } catch {
+      return json({ error: "INVALID_JSON" }, 400);
+    }
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return json({ error: "INVALID_JSON" }, 400);
+    }
 
     const query = clean(body.query, 2000);
 
@@ -64,8 +141,7 @@ export async function onRequestPost({ request, env }) {
     const url =
       "https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(model) +
-      ":generateContent?key=" +
-      encodeURIComponent(apiKey);
+      ":generateContent";
 
     const controller = new AbortController();
     const timer = setTimeout(
@@ -79,7 +155,8 @@ export async function onRequestPost({ request, env }) {
       response = await fetch(url, {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
         },
         body: JSON.stringify({
           contents: [{
@@ -93,7 +170,7 @@ export async function onRequestPost({ request, env }) {
             }]
           }],
           tools: [{
-            google_search: {}
+            googleSearch: {}
           }],
           generationConfig: {
             temperature: 0.2,
@@ -126,12 +203,20 @@ export async function onRequestPost({ request, env }) {
     const grounding =
       candidate?.groundingMetadata || {};
 
-    const sources = (
-      grounding.groundingChunks || []
-    ).map(chunk => ({
-      title: clean(chunk.web?.title, 500),
-      url: clean(chunk.web?.uri, 2000)
-    })).filter(source => source.url);
+    const seenSources = new Set();
+    const sources = (grounding.groundingChunks || [])
+      .map(chunk => ({
+        title: clean(chunk.web?.title, 500) || "Web Source",
+        url: clean(chunk.web?.uri, 2000)
+      }))
+      .filter(source => {
+        if (!/^https?:\/\//i.test(source.url) || seenSources.has(source.url)) {
+          return false;
+        }
+        seenSources.add(source.url);
+        return true;
+      })
+      .slice(0, 10);
 
     if (!answer) {
       return json({
@@ -157,6 +242,6 @@ export async function onRequestPost({ request, env }) {
       error: error?.name === "AbortError"
         ? "SEARCH_TIMEOUT"
         : "SEARCH_FAILED"
-    }, 500);
+    }, error?.name === "AbortError" ? 504 : 500);
   }
 }

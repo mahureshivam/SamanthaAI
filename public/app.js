@@ -70,6 +70,7 @@
   let memory = loadMemory();
 
   let pendingFiles = [];
+  let activeRequestFiles = [];
   let isGenerating = false;
   let activeController = null;
   let generationId = 0;
@@ -137,14 +138,20 @@
   }
 
   function loadSettings() {
-    const saved = safeRead(KEYS.settings, {});
+    const rawSaved = safeRead(KEYS.settings, {});
+    const saved = rawSaved &&
+      typeof rawSaved === "object" &&
+      !Array.isArray(rawSaved)
+        ? rawSaved
+        : {};
 
     return {
       ...DEFAULT_SETTINGS,
-      ...(saved && typeof saved === "object" ? saved : {}),
+      ...saved,
       accessCode:
-        saved.accessCode ||
-        safeGet(KEYS.legacyAccess, ""),
+        typeof saved.accessCode === "string"
+          ? saved.accessCode
+          : safeGet(KEYS.legacyAccess, ""),
       provider: ["hybrid", "gemini", "openai"].includes(saved.provider)
         ? saved.provider
         : "hybrid",
@@ -164,14 +171,16 @@
       settings.provider
     ) ? settings.provider : "hybrid";
 
-    safeWrite(KEYS.settings, settings);
+    const saved = safeWrite(KEYS.settings, settings);
 
     try {
       localStorage.setItem(KEYS.legacyProvider, settings.provider);
-      localStorage.setItem(KEYS.legacyAccess, settings.accessCode || "");
+      if (saved) localStorage.removeItem(KEYS.legacyAccess);
     } catch (error) {
       console.warn("NEXUS legacy storage:", error);
     }
+
+    return saved;
   }
 
   function saveMemory(value) {
@@ -269,11 +278,31 @@
       : [];
 
     chats = Array.isArray(stored)
-      ? stored.filter(item =>
-          item &&
-          typeof item.id === "string" &&
-          Array.isArray(item.messages)
-        )
+      ? stored
+          .filter(item =>
+            item &&
+            typeof item.id === "string" &&
+            Array.isArray(item.messages)
+          )
+          .map(item => ({
+            ...item,
+            title: typeof item.title === "string"
+              ? cleanText(item.title, 70) || "नई बातचीत"
+              : "नई बातचीत",
+            messages: item.messages
+              .filter(message =>
+                message &&
+                typeof message === "object" &&
+                ["user", "assistant"].includes(message.role)
+              )
+              .map(message => ({
+                ...message,
+                content: cleanText(message.content, LIMITS.message),
+                displayText: typeof message.displayText === "string"
+                  ? cleanText(message.displayText, LIMITS.message)
+                  : undefined
+              }))
+          }))
       : [];
 
     chats = chats.slice(0, LIMITS.historyChats);
@@ -391,7 +420,7 @@
     const item = chats.find(entry => entry.id === id);
     if (!item) return;
 
-    item.title = cleanText(title.trim(), 70) || "नई बातचीत";
+    item.title = cleanText(String(title ?? "").trim(), 70) || "नई बातचीत";
     saveChats();
     renderHistory();
   }
@@ -1014,7 +1043,13 @@
         saveFeedback(content, "negative", up, down)
       );
 
-      actions.append(copy, up, down);
+      const saveTask = document.createElement("button");
+      saveTask.type = "button";
+      saveTask.className = "message-save-task";
+      saveTask.textContent = "＋ Save as task";
+      saveTask.addEventListener("click", () => saveAssistantResponseAsTask(content, saveTask));
+
+      actions.append(copy, saveTask, up, down);
       wrapper.appendChild(actions);
 
       addDiagnosticsUI(wrapper, diagnostics);
@@ -1174,10 +1209,22 @@
 
   async function compressImage(file) {
     let source = file;
+    const extension = String(file.name || "").split(".").pop().toLowerCase();
+    const mimeByExtension = {
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      png: "image/png",
+      webp: "image/webp"
+    };
+    let outputMime = ["image/jpeg", "image/jpg", "image/png", "image/webp"]
+      .includes(String(file.type || "").toLowerCase())
+        ? String(file.type).toLowerCase()
+        : (mimeByExtension[extension] || "");
 
     if (typeof createImageBitmap === "function") {
+      let bitmap;
       try {
-        const bitmap = await createImageBitmap(file);
+        bitmap = await createImageBitmap(file);
         const maxDimension = 1800;
 
         const scale = Math.min(
@@ -1186,25 +1233,32 @@
         );
 
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(bitmap.width * scale);
-        canvas.height = Math.round(bitmap.height * scale);
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
 
         const context = canvas.getContext("2d");
-
         if (!context) throw new Error("Canvas unavailable");
 
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        bitmap.close();
 
         const compressed = await new Promise(resolve => {
           canvas.toBlob(resolve, "image/jpeg", 0.82);
         });
 
-        if (compressed) source = compressed;
+        if (compressed) {
+          source = compressed;
+          outputMime = "image/jpeg";
+        }
       } catch (error) {
         console.warn("Image compression:", error);
         source = file;
+      } finally {
+        bitmap?.close?.();
       }
+    }
+
+    if (!["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(outputMime)) {
+      throw new Error(`${file.name}: केवल JPEG, PNG और WebP images समर्थित हैं।`);
     }
 
     if (source.size > LIMITS.imageSize) {
@@ -1219,7 +1273,7 @@
     return {
       kind: "image",
       name: file.name,
-      mimeType: "image/jpeg",
+      mimeType: outputMime === "image/jpg" ? "image/jpeg" : outputMime,
       data: base64,
       size: source.size
     };
@@ -1228,6 +1282,11 @@
   async function extractPDF(file) {
     if (!window.pdfjsLib) {
       throw new Error("PDF reader उपलब्ध नहीं है।");
+    }
+
+    if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
     }
 
     const pdf = await window.pdfjsLib.getDocument({
@@ -1417,6 +1476,15 @@
     if (!activeController && !isGenerating) return;
 
     generationId++;
+
+    if (activeRequestFiles.length) {
+      pendingFiles = [
+        ...activeRequestFiles,
+        ...pendingFiles
+      ].slice(0, LIMITS.fileCount);
+      activeRequestFiles = [];
+      showAttachments();
+    }
 
     if (activeController) {
       activeController.abort();
@@ -1651,13 +1719,18 @@
 
     const item = getActiveChat() || createNewChat(false);
     const filesToProcess = [...pendingFiles];
+    activeRequestFiles = filesToProcess;
 
     const userDisplay = messageText ||
       filesToProcess.map(file => file.name).join(", ");
 
+    const attachmentPrompt = filesToProcess.some(file => file.type === "image")
+      ? "Please analyze the attached image or images and describe what is visible."
+      : "Please read and summarize the attached document or documents.";
+
     item.messages.push({
       role: "user",
-      content: messageText,
+      content: messageText || attachmentPrompt,
       displayText: userDisplay,
       time: Date.now()
     });
@@ -1668,7 +1741,7 @@
       .filter(file => file.type === "image")
       .map(file => file.file);
 
-    addMessageElement("user", messageText, true, sentImageFiles);
+    addMessageElement("user", userDisplay, true, sentImageFiles);
 
     if (welcome) {
       welcome.hidden = true;
@@ -1726,6 +1799,7 @@
 
       if (requestNumber !== generationId) return;
 
+      activeRequestFiles = [];
       const reply = data.reply.trim();
       const metadata = cleanDiagnostics(data);
 
@@ -1760,11 +1834,26 @@
 
       if (requestNumber !== generationId) return;
 
+      pendingFiles = [
+        ...filesToProcess,
+        ...pendingFiles
+      ].slice(0, LIMITS.fileCount);
+      showAttachments();
+
       if (error.name === "AbortError") {
-        addMessageElement(
-          "assistant",
-          "अनुरोध रोक दिया गया या समय सीमा समाप्त हो गई। कृपया दोबारा कोशिश करें।"
-        );
+        const stoppedMessage =
+          "अनुरोध रोक दिया गया या समय सीमा समाप्त हो गई। कृपया दोबारा कोशिश करें।";
+        item.messages.push({
+          role: "assistant",
+          content: stoppedMessage,
+          time: Date.now()
+        });
+        item.updatedAt = Date.now();
+        if (activeChatId === item.id) {
+          addMessageElement("assistant", stoppedMessage);
+        }
+        saveChats();
+        renderHistory();
       } else {
         console.error("NEXUS API:", error);
 
@@ -1811,6 +1900,7 @@
 
     } finally {
       if (requestNumber === generationId) {
+        activeRequestFiles = [];
         setGenerating(false);
       }
     }
@@ -1830,10 +1920,16 @@
       .toLowerCase().trim();
 
     chats.forEach(item => {
+      if (!item || typeof item !== "object") return;
+      const safeTitle = cleanText(
+        typeof item.title === "string" ? item.title : "नई बातचीत",
+        70
+      ) || "नई बातचीत";
+      const safeMessages = Array.isArray(item.messages) ? item.messages : [];
       const matches = !searchValue ||
-        item.title.toLowerCase().includes(searchValue) ||
-        item.messages.some(message =>
-          String(message.content || "")
+        safeTitle.toLowerCase().includes(searchValue) ||
+        safeMessages.some(message =>
+          String(message?.content || "")
             .toLowerCase()
             .includes(searchValue)
         );
@@ -1848,7 +1944,7 @@
       const title = document.createElement("button");
       title.type = "button";
       title.className = "history-title";
-      title.textContent = item.title;
+      title.textContent = safeTitle;
       title.addEventListener("click", () => switchChat(item.id));
 
       const rename = document.createElement("button");
@@ -1857,7 +1953,7 @@
       rename.title = "Rename chat";
 
       rename.addEventListener("click", () => {
-        const value = prompt("Chat का नया नाम:", item.title);
+        const value = prompt("Chat का नया नाम:", safeTitle);
         if (value !== null) renameChat(item.id, value);
       });
 
@@ -2006,7 +2102,12 @@
     if ($("accessCode")) {
       const accessCode = $("accessCode").value.trim();
 
-      if (accessCode && !/^[\x20-\x7E]+$/.test(accessCode)) {
+      if (!accessCode) {
+        showToast("Chat, Search और Tasks चलाने के लिए Cloudflare Access Code जरूरी है।");
+        return;
+      }
+
+      if (!/^[\x20-\x7E]+$/.test(accessCode)) {
         showToast(
           "Access Code में केवल English characters और symbols इस्तेमाल करें।"
         );
@@ -2032,7 +2133,10 @@
       settings.developerMode = $("developerModeToggle").checked;
     }
 
-    saveSettings();
+    if (!saveSettings()) {
+      showToast("Settings सुरक्षित नहीं हो सकीं। Storage खाली करके फिर कोशिश करें।");
+      return;
+    }
 
     if (!settings.saveHistory) {
       safeRemove(KEYS.chats);
@@ -2105,11 +2209,12 @@
     speechRecognition.onresult = event => {
       let transcript = "";
 
-      for (let i = event.resultIndex; i < event.results.length; i++) {
+      for (let i = 0; i < event.results.length; i++) {
         transcript += event.results[i][0].transcript;
       }
 
       input.value = transcript;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     };
 
     speechRecognition.onerror = () => {
@@ -2126,6 +2231,7 @@
         voiceBtn.classList.add("recording");
       } catch (_) {
         voiceBtn.classList.remove("recording");
+        showToast("Voice input शुरू नहीं हो पाया।");
       }
     });
   }
@@ -2209,17 +2315,207 @@
     return status;
   }
 
+  function updateNetworkIndicator() {
+    const online = navigator.onLine === true;
+    const label = $("networkStatusLabel");
+    const dot = $("networkStatusDot");
+
+    if (label) label.textContent = online ? "Online" : "Offline";
+    if (dot) {
+      dot.classList.toggle("is-offline", !online);
+      dot.setAttribute("aria-label", online ? "Network online" : "Network offline");
+    }
+  }
+
   window.addEventListener("online", () => {
+    updateNetworkIndicator();
     showToast("Internet connection वापस आ गया।");
   });
 
   window.addEventListener("offline", () => {
+    updateNetworkIndicator();
     showToast("Internet connection चला गया।");
   });
 
   /* ============================================================
+     CLOUD TASK MANAGEMENT — D1
+  ============================================================ */
+
+  let cachedTasks = [];
+
+  function taskHeaders(json = false) {
+    const accessCode = String(settings.accessCode || "").trim();
+    if (!accessCode) throw new Error("पहले Settings में अपना Access Code सेव करें।");
+    const headers = { "X-Nexus-Access": accessCode };
+    if (json) headers["Content-Type"] = "application/json";
+    return headers;
+  }
+
+  async function taskRequest(path = "", options = {}) {
+    const response = await fetch(`/api/tasks${path}`, {
+      ...options,
+      headers: { ...taskHeaders(Boolean(options.body)), ...(options.headers || {}) },
+      cache: "no-store"
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success === false) {
+      const messages = {
+        ACCESS_DENIED: "Access Code स्वीकार नहीं हुआ। Settings में सही Code सेव करें।",
+        D1_DATABASE_NOT_CONFIGURED: "Cloudflare D1 Database binding उपलब्ध नहीं है।",
+        INTERNAL_SERVER_ERROR: "Server पर समस्या आई। थोड़ी देर बाद कोशिश करें।"
+      };
+      throw new Error(messages[data.error] || data.error || `Request failed (${response.status})`);
+    }
+    return data;
+  }
+
+  function setTasksStatus(message, isError = false) {
+    const node = $("tasksStatus");
+    if (!node) return;
+    node.textContent = message;
+    node.classList.toggle("error", isError);
+  }
+
+  function renderTasks(tasks = []) {
+    const list = $("tasksList");
+    if (!list) return;
+    list.innerHTML = "";
+    if (!tasks.length) {
+      const empty = document.createElement("div");
+      empty.className = "tasks-empty";
+      empty.textContent = "अभी कोई Task सेव नहीं है। AI के जवाब के नीचे ‘Save as task’ दबाकर प्लान सेव करें।";
+      list.appendChild(empty);
+      return;
+    }
+
+    tasks.forEach(task => {
+      const card = document.createElement("article");
+      card.className = `task-card${task.status === "completed" ? " is-complete" : ""}`;
+      const top = document.createElement("div");
+      top.className = "task-card-top";
+      const title = document.createElement("strong");
+      title.textContent = task.title;
+      const status = document.createElement("span");
+      status.className = `task-status status-${task.status}`;
+      status.textContent = ({pending:"Pending",in_progress:"In progress",completed:"Completed",paused:"Paused",failed:"Failed",cancelled:"Cancelled"})[task.status] || task.status;
+      top.append(title, status);
+      card.appendChild(top);
+
+      if (task.description) {
+        const description = document.createElement("p");
+        description.className = "task-description";
+        description.textContent = task.description;
+        card.appendChild(description);
+      }
+
+      const controls = document.createElement("div");
+      controls.className = "task-controls";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.textContent = task.status === "completed" ? "↶ Reopen" : "✓ Complete";
+      toggle.addEventListener("click", async () => {
+        toggle.disabled = true;
+        try {
+          await taskRequest("", { method: "PATCH", body: JSON.stringify({ id: task.id, status: task.status === "completed" ? "pending" : "completed" }) });
+          await loadTasks();
+        } catch (error) { showToast(error.message); toggle.disabled = false; }
+      });
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "✎ Edit";
+      edit.addEventListener("click", async () => {
+        const nextTitle = prompt("Task का नया नाम:", task.title);
+        if (nextTitle === null) return;
+        const nextDescription = prompt("Description:", task.description || "");
+        if (nextDescription === null) return;
+        if (!nextTitle.trim()) return showToast("Task का नाम खाली नहीं हो सकता।");
+        try {
+          await taskRequest("", { method: "PATCH", body: JSON.stringify({ id: task.id, title: nextTitle.trim(), description: nextDescription }) });
+          await loadTasks();
+          showToast("Task अपडेट हो गया।");
+        } catch (error) { showToast(error.message); }
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "task-delete";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", async () => {
+        if (!confirm(`“${task.title}” हटाना चाहते हैं?`)) return;
+        try {
+          await taskRequest(`?id=${encodeURIComponent(task.id)}`, { method: "DELETE" });
+          await loadTasks();
+          showToast("Task delete हो गया।");
+        } catch (error) { showToast(error.message); }
+      });
+      controls.append(toggle, edit, remove);
+      card.appendChild(controls);
+      list.appendChild(card);
+    });
+  }
+
+  async function loadTasks() {
+    setTasksStatus("Cloudflare D1 से Tasks लोड हो रहे हैं…");
+    try {
+      const data = await taskRequest();
+      cachedTasks = Array.isArray(data.tasks) ? data.tasks : [];
+      renderTasks(cachedTasks);
+      setTasksStatus(`${cachedTasks.length} Task मिले · Cloud Database से synced`);
+      return cachedTasks;
+    } catch (error) {
+      renderTasks([]);
+      setTasksStatus(error.message, true);
+      throw error;
+    }
+  }
+
+  async function openTasks() {
+    closeDrawer();
+    const dialog = $("tasksDialog");
+    if (dialog?.showModal && !dialog.open) dialog.showModal();
+    try { await loadTasks(); } catch (_) {}
+  }
+
+  function taskTitleFromContent(content) {
+    const first = String(content || "").split(/\n/).map(line => line.replace(/^\s*(#{1,6}|[-*•]|\d+[.)])\s*/, "").replace(/[*_`]/g, "").trim()).find(Boolean) || "AI Plan";
+    return first.slice(0, 180) || "AI Plan";
+  }
+
+  async function saveAssistantResponseAsTask(content, button) {
+    button.disabled = true;
+    const original = button.textContent;
+    button.textContent = "Saving…";
+    try {
+      const title = taskTitleFromContent(content);
+      const data = await taskRequest("", { method: "POST", body: JSON.stringify({ action: "create", title, description: String(content || "").slice(0, 5000), priority: "medium" }) });
+      button.textContent = "✓ Saved";
+      showToast("आपका AI प्लान My Tasks में सेव हो गया।");
+      if ($("tasksDialog")?.open) await loadTasks();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = original;
+      showToast(error.message);
+    }
+  }
+
+  function addTaskManually() {
+    const title = prompt("नया Task लिखें:");
+    if (title === null) return;
+    if (!title.trim()) return showToast("Task का नाम लिखें।");
+    const description = prompt("विवरण (optional):", "") || "";
+    taskRequest("", { method: "POST", body: JSON.stringify({ action: "create", title: title.trim(), description }) })
+      .then(() => loadTasks())
+      .then(() => showToast("Task सेव हो गया।"))
+      .catch(error => showToast(error.message));
+  }
+
+  /* ============================================================
      EVENT LISTENERS
   ============================================================ */
+
+  $("openTasksBtn")?.addEventListener("click", openTasks);
+  $("closeTasksBtn")?.addEventListener("click", () => $("tasksDialog")?.close());
+  $("refreshTasksBtn")?.addEventListener("click", () => loadTasks().catch(() => {}));
+  $("addTaskBtn")?.addEventListener("click", addTaskManually);
 
   sendBtn.addEventListener("click", () => sendMessage());
 
@@ -2423,6 +2719,14 @@
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
 
+    const target = event.target;
+    const isEditing = target instanceof HTMLElement && (
+      target.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+    );
+
+    if (isEditing) return;
+
     if (
       (event.ctrlKey || event.metaKey) &&
       event.key.toLowerCase() === "k"
@@ -2447,6 +2751,7 @@
   function initialize() {
     installDiagnosticsStyles();
     installDeveloperModeControl();
+    updateNetworkIndicator();
 
     loadChats();
     renderChat();

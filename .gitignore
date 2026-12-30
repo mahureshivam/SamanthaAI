@@ -1,7 +1,13 @@
 node_modules/
 .wrangler/
 .env
+.env.*
+!.env.example
 .dev.vars
 .DS_Store
 android/.gradle/
 android/build/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
