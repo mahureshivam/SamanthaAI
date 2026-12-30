@@ -296,12 +296,11 @@ TRUTHFULNESS:
 - A model's self-review is not independent verification.
 
 RESEARCH:
-- Use Google Search grounding when available for current information.
+- For research tasks, use Google Search grounding.
 - Prefer official government and primary sources.
-- Search for recent news, notifications, recruitment, prices,
-  laws, policies and changing facts.
-- If sources are unavailable, disclose the limitation.
-- Never invent a source to make an answer look verified.
+- Search for recent news, notifications, recruitment, prices, laws, policies and changing facts.
+- Never invent headlines, dates, sources or article URLs.
+- If usable grounding sources are not returned, do not present an ungrounded answer.
 
 REASONING:
 - Understand the user's actual intent.
@@ -374,6 +373,10 @@ function classifyTask(messages, requestedMode = "") {
     return "decision";
   }
 
+  if (/web\s*search|search the web|google search|article links|source links|खोजकर|वेब पर खोज|वेब खोज|स्रोतों के साथ|लिंक सहित|ताजा खबर|ताज़ा खबर|आज की खबर|वेब पर|ऑनलाइन खोज/.test(input)) {
+    return "research";
+  }
+
   if (/latest|current|today|news|notification|result|cut.?off|price|weather|2026|2027|अभी|आज|ताजा|नवीनतम|भर्ती|परीक्षा|नोटिफिकेशन|रिजल्ट|कट.?ऑफ|सरकारी आदेश/.test(input)) {
     return "research";
   }
@@ -399,7 +402,7 @@ function taskInstructions(type) {
       "Compare options fairly. Explain trade-offs and avoid unsupported certainty.",
 
     research:
-      "Use web search grounding for current facts when available. Prefer official sources. Report source limitations honestly.",
+      "You MUST use Google Search grounding. Base current factual claims only on returned grounding sources. Never invent article links, dates, headlines or citations. If no usable sources are returned, do not answer from memory; report that web search is unavailable.",
 
     general:
       "Answer the actual user question directly. Use web search when current factual information is needed."
@@ -1417,16 +1420,22 @@ export async function onRequestPost({ request, env }) {
       ? body.preferredProvider
       : "gemini";
 
-    const providers = getProviderOrder(
-      requestedProvider,
-      preferredProvider,
-      env
-    );
+    // Current web research is supported only by Gemini Google Search grounding.
+    // Never silently fall back to a provider that cannot return grounded sources.
+    const providers = taskType === "research"
+      ? (env.GEMINI_API_KEY ? ["gemini"] : [])
+      : getProviderOrder(requestedProvider, preferredProvider, env);
 
     if (!providers.length) {
+      const researchRequest = taskType === "research";
       return json({
-        error: "NO_PROVIDER_CONFIGURED",
-        message: "No supported AI provider is configured.",
+        error: researchRequest ? "SEARCH_UNAVAILABLE" : "NO_PROVIDER_CONFIGURED",
+        message: researchRequest
+          ? "वेब खोज उपलब्ध नहीं है। Gemini Search कॉन्फ़िगर नहीं है।"
+          : "No supported AI provider is configured.",
+        taskType,
+        searchGrounded: false,
+        searchAttempted: false,
         nexusVersion: VERSION,
         engine: ENGINE
       }, 503);
@@ -1461,6 +1470,22 @@ export async function onRequestPost({ request, env }) {
             Math.min(LIMITS.timeout, remainingBudget)
           );
 
+          if (
+            taskType === "research" &&
+            (
+              provider !== "gemini" ||
+              result.searchGrounded !== true ||
+              !Array.isArray(result.sources) ||
+              result.sources.length === 0
+            )
+          ) {
+            throw makeError(
+              "SEARCH_NOT_GROUNDED",
+              502,
+              "Google Search returned no usable source URLs."
+            );
+          }
+
           providerAttempts.push({
             provider,
             status: "success",
@@ -1472,6 +1497,7 @@ export async function onRequestPost({ request, env }) {
           break;
 
         } catch (error) {
+          result = null;
           diagnostics.push(safeDiagnostic(provider, error));
 
           providerAttempts.push({
@@ -1498,12 +1524,17 @@ export async function onRequestPost({ request, env }) {
     /* ALL PROVIDERS FAILED */
 
     if (!result) {
+      const researchRequest = taskType === "research";
       return json({
-        error: "AI_PROVIDER_UNAVAILABLE",
-        message: "All configured AI providers failed.",
+        error: researchRequest ? "SEARCH_UNAVAILABLE" : "AI_PROVIDER_UNAVAILABLE",
+        message: researchRequest
+          ? "वेब खोज पूरी नहीं हो सकी या कोई उपयोगी Article Link नहीं मिला। कृपया बाद में दोबारा कोशिश करें।"
+          : "All configured AI providers failed.",
         provider: "none",
         model: "none",
         taskType,
+        searchGrounded: false,
+        searchAttempted: researchRequest && providerAttempts.length > 0,
         diagnostics,
         providerAttempts,
         fallbackUsed: false,

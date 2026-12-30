@@ -128,6 +128,158 @@ async function readJson(response) {
   }
 }
 
+
+// Chat research must force Gemini grounding and reject ungrounded answers.
+{
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let sentPayload;
+  let sentUrl = "";
+
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    sentUrl = String(url);
+    sentPayload = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: { parts: [{ text: "Three recent headlines with sources." }] },
+        groundingMetadata: {
+          groundingChunks: [{
+            web: { title: "Example News", uri: "https://example.com/news" }
+          }]
+        }
+      }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        provider: "openai",
+        messages: [{
+          role: "user",
+          content: "Search the web for today's top 3 news with article links."
+        }]
+      })
+    });
+
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        GEMINI_API_KEY: "test-gemini-key",
+        OPENAI_API_KEY: "test-openai-key"
+      }
+    });
+
+    assert.equal(response.status, 200);
+    const data = await readJson(response);
+    assert.equal(data.taskType, "research");
+    assert.equal(data.provider, "gemini");
+    assert.equal(data.searchGrounded, true);
+    assert.equal(data.sources[0].url, "https://example.com/news");
+    assert.deepEqual(sentPayload.tools, [{ googleSearch: {} }]);
+    assert.ok(sentUrl.includes("/models/"));
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// Chat research must reject provider answers that contain no grounding sources.
+{
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  const urls = [];
+
+  globalThis.fetch = async url => {
+    calls++;
+    urls.push(String(url));
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: { parts: [{ text: "This answer has no verified sources." }] }
+      }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        messages: [{
+          role: "user",
+          content: "Search the web for today's top 3 news with article links."
+        }]
+      })
+    });
+
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        GEMINI_API_KEY: "test-gemini-key",
+        OPENAI_API_KEY: "test-openai-key"
+      }
+    });
+
+    assert.equal(response.status, 502);
+    const data = await readJson(response);
+    assert.equal(data.error, "SEARCH_UNAVAILABLE");
+    assert.equal(data.searchGrounded, false);
+    assert.equal(data.searchAttempted, true);
+    assert.equal(data.provider, "none");
+    assert.equal(calls, 2);
+    assert.ok(urls.every(url => url.includes("/models/")));
+    assert.equal(data.providerAttempts.length, 2);
+    assert.ok(data.providerAttempts.every(item => item.provider === "gemini"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// Chat research must not fall back to OpenAI when Gemini Search is unavailable.
+{
+  const originalFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error("Provider must not be called");
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        messages: [{
+          role: "user",
+          content: "Search the web for today's top 3 news with article links."
+        }]
+      })
+    });
+
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        OPENAI_API_KEY: "test-openai-key"
+      }
+    });
+
+    assert.equal(response.status, 503);
+    const data = await readJson(response);
+    assert.equal(data.error, "SEARCH_UNAVAILABLE");
+    assert.equal(data.searchGrounded, false);
+    assert.equal(data.searchAttempted, false);
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 // Search's streaming body limit must also catch requests without Content-Length.
 {
   const stream = new ReadableStream({

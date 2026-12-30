@@ -1566,7 +1566,12 @@
             };
           }
 
-          if (typeof serverData?.error === "string") {
+          if (
+            serverData?.error === "SEARCH_UNAVAILABLE" &&
+            typeof serverData?.message === "string"
+          ) {
+            message = serverData.message.slice(0, 300);
+          } else if (typeof serverData?.error === "string") {
             message = serverData.error.slice(0, 300);
           } else if (typeof serverData?.message === "string") {
             message = serverData.message.slice(0, 300);
