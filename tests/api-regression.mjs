@@ -458,6 +458,125 @@ async function readJson(response) {
 }
 
 
+// Hybrid free-budget routing must never call OpenAI, even if its key exists.
+{
+  const originalFetch = globalThis.fetch;
+  const called = [];
+  globalThis.fetch = async (url) => {
+    called.push(String(url));
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "Gemini free route." }] } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("Unexpected provider call in free hybrid mode");
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        provider: "hybrid",
+        messages: [{ role: "user", content: "Hello from hybrid." }]
+      })
+    });
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        GEMINI_API_KEY: "test-gemini-key",
+        OPENAI_API_KEY: "test-openai-key"
+      }
+    });
+    assert.equal(response.status, 200);
+    const data = await readJson(response);
+    assert.equal(data.provider, "gemini");
+    assert.equal(called.length, 1);
+    assert.ok(called.every(url => url.includes("generativelanguage.googleapis.com")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// Hybrid can fall back from Gemini to OpenRouter free routing, but never OpenAI.
+{
+  const originalFetch = globalThis.fetch;
+  const called = [];
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    called.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return new Response(JSON.stringify({ error: { message: "model unavailable" } }), {
+        status: 400, headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target.includes("openrouter.ai/api/v1/chat/completions")) {
+      return new Response(JSON.stringify({
+        model: "openrouter/free",
+        choices: [{ message: { content: "OpenRouter free fallback." } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("Paid provider must not be called in hybrid mode");
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        provider: "hybrid",
+        messages: [{ role: "user", content: "Test free fallback." }]
+      })
+    });
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        GEMINI_API_KEY: "test-gemini-key",
+        OPENROUTER_API_KEY: "test-openrouter-key",
+        OPENROUTER_MODEL: "openrouter/free",
+        OPENAI_API_KEY: "test-openai-key"
+      }
+    });
+    assert.equal(response.status, 200);
+    const data = await readJson(response);
+    assert.equal(data.provider, "openrouter");
+    assert.equal(data.reply, "OpenRouter free fallback.");
+    assert.equal(data.fallbackUsed, true);
+    assert.equal(called.length, 2);
+    assert.ok(called.every(url => !url.includes("api.openai.com")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// With only a paid provider key configured, hybrid mode must fail closed.
+{
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error("Must not call paid provider"); };
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        provider: "hybrid",
+        messages: [{ role: "user", content: "Free-only request." }]
+      })
+    });
+    const response = await chatPost({
+      request,
+      env: { SAMANTHA_ACCESS_CODE: ACCESS, OPENAI_API_KEY: "test-openai-key" }
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await readJson(response)).error, "NO_PROVIDER_CONFIGURED");
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 // Frontend and token API must target the same Live model, and SW must cache the script.
 {
   const voiceClient = fs.readFileSync(new URL("../public/live-voice.js", import.meta.url), "utf8");

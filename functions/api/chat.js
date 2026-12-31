@@ -1136,20 +1136,22 @@ function getProviderOrder(requested, preferred, env) {
     openrouter: !!env.OPENROUTER_API_KEY
   };
 
-  const first = [
-    "gemini",
-    "openai",
-    "openrouter"
-  ].includes(requested)
-    ? requested
-    : preferred;
+  // Hybrid is the zero-budget route: it may use Gemini (free-tier quota)
+  // and OpenRouter's free model router, but must never auto-call OpenAI.
+  // OpenAI remains available only when explicitly selected by the user.
+  let order;
 
-  const order = [
-    first,
-    "gemini",
-    "openrouter",
-    "openai"
-  ];
+  if (requested === "hybrid") {
+    order = ["gemini", "openrouter"];
+  } else if (requested === "openai") {
+    order = ["openai"];
+  } else if (requested === "openrouter") {
+    order = ["openrouter", "gemini"];
+  } else if (requested === "gemini") {
+    order = ["gemini", "openrouter"];
+  } else {
+    order = [preferred, "gemini", "openrouter"];
+  }
 
   return [...new Set(order)]
     .filter(provider => available[provider]);
