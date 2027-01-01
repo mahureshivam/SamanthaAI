@@ -1,4 +1,6 @@
 
+import { createAgentPlan } from "../agents/brain.js";
+
 "use strict";
 
 /* =========================================================
@@ -1409,6 +1411,8 @@ export async function onRequestPost({ request, env }) {
     /* TASK CLASSIFICATION */
 
     const taskType = classifyTask(messages, body.taskMode);
+    const reviewRequired = shouldReview(taskType, messages);
+    const agentPlan = createAgentPlan({ taskType, reviewRequired });
 
     const system = makeSystem(body.memory, taskType);
 
@@ -1436,6 +1440,7 @@ export async function onRequestPost({ request, env }) {
           ? "वेब खोज उपलब्ध नहीं है। Gemini Search कॉन्फ़िगर नहीं है।"
           : "No supported AI provider is configured.",
         taskType,
+        agentPlan,
         searchGrounded: false,
         searchAttempted: false,
         nexusVersion: VERSION,
@@ -1535,6 +1540,7 @@ export async function onRequestPost({ request, env }) {
         provider: "none",
         model: "none",
         taskType,
+        agentPlan,
         searchGrounded: false,
         searchAttempted: researchRequest && providerAttempts.length > 0,
         diagnostics,
@@ -1558,7 +1564,7 @@ export async function onRequestPost({ request, env }) {
     let reviewProvider = null;
     let finalReply = result.reply;
 
-    if (shouldReview(taskType, messages)) {
+    if (reviewRequired) {
       reviewStatus = "pending";
       reviewProvider = result.provider;
 
@@ -1619,6 +1625,7 @@ export async function onRequestPost({ request, env }) {
 
       taskMode: safeString(body.taskMode || "auto", 40),
       taskType,
+      agentPlan,
       reasoningMode: ENGINE,
 
       fallbackUsed,
