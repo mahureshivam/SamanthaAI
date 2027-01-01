@@ -1,6 +1,7 @@
 
 import { createAgentPlan } from "../agents/brain.js";
 import { getSpecialistInstructions } from "../agents/specialists.js";
+import { getSupervisorInstructions } from "../agents/supervisor.js";
 
 "use strict";
 
@@ -1167,7 +1168,7 @@ function getProviderOrder(requested, preferred, env) {
 async function reviewAnswer(
   provider, env, originalQuestion, draft, taskType
 ) {
-  const reviewSystem = `
+  const reviewSystem = getSupervisorInstructions() + `
 You are the NEXUS AI quality review engine.
 
 Review the supplied draft answer.

@@ -8,9 +8,9 @@
     "deploy": "wrangler pages deploy public",
     "android:add": "npx cap add android",
     "android:sync": "npx cap sync android",
-    "check": "node --check public/app.js && node --check public/live-voice.js && node --check public/sw.js && node --check functions/api/chat.js && node --check functions/api/search.js && node --check functions/api/tasks.js && node --check functions/api/voice-token.js && node --check functions/api/health.js && node --check tests/task-management-smoke.mjs && node --check tests/api-regression.mjs && node --check functions/agents/brain.js && node --check tests/agent-engine-smoke.mjs && node --check functions/agents/specialists.js && node --check tests/developer-agent-smoke.mjs && node --check tests/research-agent-smoke.mjs && node --check tests/planning-agent-smoke.mjs",
+    "check": "node --check public/app.js && node --check public/live-voice.js && node --check public/sw.js && node --check functions/api/chat.js && node --check functions/api/search.js && node --check functions/api/tasks.js && node --check functions/api/voice-token.js && node --check functions/api/health.js && node --check tests/task-management-smoke.mjs && node --check tests/api-regression.mjs && node --check functions/agents/brain.js && node --check tests/agent-engine-smoke.mjs && node --check functions/agents/specialists.js && node --check tests/developer-agent-smoke.mjs && node --check tests/research-agent-smoke.mjs && node --check tests/planning-agent-smoke.mjs && node --check functions/agents/supervisor.js && node --check tests/supervisor-agent-smoke.mjs",
     "db:migrate:local": "wrangler d1 migrations apply nexus-tasks --local",
-    "test": "node tests/task-management-smoke.mjs && node tests/api-regression.mjs && node tests/agent-engine-smoke.mjs && node tests/developer-agent-smoke.mjs && node tests/research-agent-smoke.mjs && node tests/planning-agent-smoke.mjs"
+    "test": "node tests/task-management-smoke.mjs && node tests/api-regression.mjs && node tests/agent-engine-smoke.mjs && node tests/developer-agent-smoke.mjs && node tests/research-agent-smoke.mjs && node tests/planning-agent-smoke.mjs && node tests/supervisor-agent-smoke.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.0",
