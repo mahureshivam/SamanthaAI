@@ -1,5 +1,6 @@
 
 import { createAgentPlan } from "../agents/brain.js";
+import { getSpecialistInstructions } from "../agents/specialists.js";
 
 "use strict";
 
@@ -1414,7 +1415,8 @@ export async function onRequestPost({ request, env }) {
     const reviewRequired = shouldReview(taskType, messages);
     const agentPlan = createAgentPlan({ taskType, reviewRequired });
 
-    const system = makeSystem(body.memory, taskType);
+    const system = makeSystem(body.memory, taskType) +
+      "\n\n" + getSpecialistInstructions(agentPlan);
 
     /* PROVIDER PREFERENCE */
 
