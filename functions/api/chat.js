@@ -739,22 +739,50 @@ async function fetchWithTimeout(url, options, timeout) {
     timeout
   );
 
+  let response;
+
   try {
-    return await fetch(url, {
+    response = await fetch(url, {
       ...options,
       signal: controller.signal
     });
   } catch (error) {
-    if (error?.name === "AbortError") {
+    clearTimeout(timer);
+
+    if (
+      controller.signal.aborted ||
+      error?.name === "AbortError"
+    ) {
       throw makeError("PROVIDER_TIMEOUT");
     }
 
     throw makeError("PROVIDER_NETWORK_ERROR");
-  } finally {
-    clearTimeout(timer);
   }
-}
 
+  const readBody = async (method) => {
+    try {
+      return await response[method]();
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        error?.name === "AbortError"
+      ) {
+        throw makeError("PROVIDER_TIMEOUT");
+      }
+
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  return {
+    ok: response.ok,
+    status: response.status,
+    json: () => readBody("json"),
+    text: () => readBody("text")
+  };
+}
 /* =========================================================
    SOURCE EXTRACTION
 ========================================================= */
