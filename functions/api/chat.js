@@ -1620,13 +1620,21 @@ export async function onRequestPost({ request, env }) {
             throw new Error("AGENT_BUDGET_EXHAUSTED");
           }
 
+          const previousAgentContext = previousResults.map(item =>
+            "[" + item.agent.toUpperCase() + " OUTPUT]\n" + item.output
+          ).join("\n\n");
+
           const stageMessages = [
             ...messages,
-            ...previousResults.map(item => ({
+            ...(previousAgentContext ? [{
               role: "assistant",
-              content: "[" + item.agent.toUpperCase() +
-                " OUTPUT]\n" + item.output
-            }))
+              content: previousAgentContext
+            }] : []),
+            {
+              role: "user",
+              content: "Continue as the " + agent +
+                " agent. Use the preceding agent output and complete your assigned stage. Return the result for this stage."
+            }
           ];
 
           const stageSystem = makeSystem(body.memory, taskType) +
