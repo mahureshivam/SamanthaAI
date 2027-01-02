@@ -1,6 +1,13 @@
 
 import { createAgentPlan } from "../agents/brain.js";
-import { getSpecialistInstructions } from "../agents/specialists.js";
+import {
+  getSpecialistInstructions,
+  getAgentInstructions
+} from "../agents/specialists.js";
+import {
+  createOrchestrationPlan,
+  runAgentWorkflow
+} from "../agents/orchestrator.js";
 import { getSupervisorInstructions } from "../agents/supervisor.js";
 
 "use strict";
@@ -1443,9 +1450,16 @@ export async function onRequestPost({ request, env }) {
     const taskType = classifyTask(messages, body.taskMode);
     const reviewRequired = shouldReview(taskType, messages);
     const agentPlan = createAgentPlan({ taskType, reviewRequired });
+    const orchestrationPlan = createOrchestrationPlan({
+      taskType,
+      reviewRequired
+    });
 
     const system = makeSystem(body.memory, taskType) +
-      "\n\n" + getSpecialistInstructions(agentPlan);
+      "\n\n" +
+      (taskType === "coding"
+        ? getAgentInstructions("planning")
+        : getSpecialistInstructions(agentPlan));
 
     /* PROVIDER PREFERENCE */
 
@@ -1587,15 +1601,102 @@ export async function onRequestPost({ request, env }) {
       }, 502);
     }
 
+
+    /* LIVE CODING ORCHESTRATION */
+
+    let agentResults = [];
+
+    if (taskType === "coding") {
+      const workflow = await runAgentWorkflow({
+        plan: orchestrationPlan,
+        input: messages,
+        executeAgent: async ({ agent, previousResults }) => {
+          if (agent === "planning") {
+            return { output: result.reply };
+          }
+
+          const remaining = PROVIDER_BUDGET_MS - (now() - requestStarted);
+          if (remaining <= 0) {
+            throw new Error("AGENT_BUDGET_EXHAUSTED");
+          }
+
+          const stageMessages = [
+            ...messages,
+            ...previousResults.map(item => ({
+              role: "assistant",
+              content: "[" + item.agent.toUpperCase() +
+                " OUTPUT]\n" + item.output
+            }))
+          ];
+
+          const stageSystem = makeSystem(body.memory, taskType) +
+            "\n\n" + getAgentInstructions(agent);
+
+          const started = now();
+
+          const stage = await attemptProvider(
+            result.provider,
+            env,
+            stageSystem,
+            stageMessages,
+            images,
+            taskType,
+            Math.min(
+              agent === "supervisor" ? LIMITS.reviewTimeout : LIMITS.timeout,
+              remaining
+            )
+          );
+
+          if (!stage || typeof stage.reply !== "string" || !stage.reply.trim()) {
+            throw new Error("AGENT_EMPTY_OUTPUT");
+          }
+
+          providerAttempts.push({
+            provider: result.provider,
+            agent,
+            status: "success",
+            latencyMs: now() - started
+          });
+
+          return { output: stage.reply };
+        }
+      });
+
+      agentResults = workflow.results;
+
+      if (!workflow.ok || !workflow.finalOutput) {
+        return json({
+          error: "AGENT_WORKFLOW_FAILED",
+          failedAgent: workflow.failedAgent,
+          agentResults,
+          orchestrationPlan,
+          diagnostics,
+          providerAttempts
+        }, 502);
+      }
+
+      result.reply = workflow.finalOutput;
+    }
+
     /* SELF EVALUATION */
 
-    let selfEvaluated = false;
+    let selfEvaluated = taskType === "coding";
     let reviewApplied = false;
-    let reviewStatus = "not_required";
-    let reviewProvider = null;
+    let reviewStatus = taskType === "coding" ? "completed" : "not_required";
+    let reviewProvider = taskType === "coding" ? result.provider : null;
     let finalReply = result.reply;
 
-    if (reviewRequired) {
+    if (taskType === "coding") {
+      const developerStage = agentResults.find(item => item.agent === "developer");
+      const supervisorStage = agentResults.find(item => item.agent === "supervisor");
+      reviewApplied = Boolean(
+        developerStage &&
+        supervisorStage &&
+        developerStage.output !== supervisorStage.output
+      );
+    }
+
+    if (reviewRequired && taskType !== "coding") {
       reviewStatus = "pending";
       reviewProvider = result.provider;
 
@@ -1657,6 +1758,8 @@ export async function onRequestPost({ request, env }) {
       taskMode: safeString(body.taskMode || "auto", 40),
       taskType,
       agentPlan,
+      orchestrationPlan,
+      agentResults,
       reasoningMode: ENGINE,
 
       fallbackUsed,

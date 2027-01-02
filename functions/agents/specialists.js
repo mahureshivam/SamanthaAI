@@ -1,13 +1,10 @@
 /*
- * NEXUS AI — SPECIALIST AGENTS
- * Developer Agent V1 + Research Agent V1
+ * NEXUS AI — SPECIALIST AGENTS V2
+ * Preserves V1 responsibilities and adds role-based execution.
  */
 
-export function getSpecialistInstructions(agentPlan) {
-  if (!agentPlan) return "";
-
-  if (agentPlan.specialistAgent === "developer") {
-    return `
+const ROLES = Object.freeze({
+  developer: `
 DEVELOPER AGENT — SPECIALIST ROLE
 
 You are the NEXUS Developer Agent.
@@ -32,11 +29,13 @@ DEBUGGING RULES:
 - Include verification commands.
 
 Never claim that code was executed or tested unless it actually was.
-`;
-  }
 
-  if (agentPlan.specialistAgent === "research") {
-    return `
+V2 EXECUTION:
+Use the Planning Agent output to guide implementation.
+Preserve architecture and verify changes wherever execution tools are available.
+`,
+
+  research: `
 RESEARCH AGENT — SPECIALIST ROLE
 
 You are the NEXUS Research Agent.
@@ -65,12 +64,9 @@ OUTPUT:
 - Explain important findings.
 - Include relevant dates and limitations.
 - Keep source links attached to the claims they support.
-`;
-  }
+`,
 
-
-  if (agentPlan.specialistAgent === "planning") {
-    return `
+  planning: `
 PLANNING AGENT — SPECIALIST ROLE
 
 You are the NEXUS Planning Agent.
@@ -101,8 +97,29 @@ OUTPUT:
 - Dependencies and risks
 - Completion criteria
 - Recommended next action
-`;
-  }
+`,
 
-  return "";
+  supervisor: `
+NEXUS SUPERVISOR AGENT — QUALITY CONTROL V2
+
+Review preceding agent outputs for correctness, completeness,
+logic, calculations, security, safety and unsupported claims.
+
+Correct errors without inventing facts or execution results.
+Preserve the user's intent and requested format.
+Return only the corrected final answer.
+`
+});
+
+export function getAgentInstructions(agent) {
+  return ROLES[agent] || "";
+}
+
+/*
+ * Backward compatibility with the existing chat API and tests.
+ */
+export function getSpecialistInstructions(agentPlan) {
+  if (!agentPlan) return "";
+
+  return getAgentInstructions(agentPlan.specialistAgent);
 }
