@@ -1,4 +1,15 @@
 
+import { createAgentPlan } from "../agents/brain.js";
+import {
+  getSpecialistInstructions,
+  getAgentInstructions
+} from "../agents/specialists.js";
+import {
+  createOrchestrationPlan,
+  runAgentWorkflow
+} from "../agents/orchestrator.js";
+import { getSupervisorInstructions } from "../agents/supervisor.js";
+
 "use strict";
 
 /* =========================================================
@@ -735,22 +746,50 @@ async function fetchWithTimeout(url, options, timeout) {
     timeout
   );
 
+  let response;
+
   try {
-    return await fetch(url, {
+    response = await fetch(url, {
       ...options,
       signal: controller.signal
     });
   } catch (error) {
-    if (error?.name === "AbortError") {
+    clearTimeout(timer);
+
+    if (
+      controller.signal.aborted ||
+      error?.name === "AbortError"
+    ) {
       throw makeError("PROVIDER_TIMEOUT");
     }
 
     throw makeError("PROVIDER_NETWORK_ERROR");
-  } finally {
-    clearTimeout(timer);
   }
-}
 
+  const readBody = async (method) => {
+    try {
+      return await response[method]();
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        error?.name === "AbortError"
+      ) {
+        throw makeError("PROVIDER_TIMEOUT");
+      }
+
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  return {
+    ok: response.ok,
+    status: response.status,
+    json: () => readBody("json"),
+    text: () => readBody("text")
+  };
+}
 /* =========================================================
    SOURCE EXTRACTION
 ========================================================= */
@@ -1164,7 +1203,7 @@ function getProviderOrder(requested, preferred, env) {
 async function reviewAnswer(
   provider, env, originalQuestion, draft, taskType
 ) {
-  const reviewSystem = `
+  const reviewSystem = getSupervisorInstructions() + `
 You are the NEXUS AI quality review engine.
 
 Review the supplied draft answer.
@@ -1409,8 +1448,18 @@ export async function onRequestPost({ request, env }) {
     /* TASK CLASSIFICATION */
 
     const taskType = classifyTask(messages, body.taskMode);
+    const reviewRequired = shouldReview(taskType, messages);
+    const agentPlan = createAgentPlan({ taskType, reviewRequired });
+    const orchestrationPlan = createOrchestrationPlan({
+      taskType,
+      reviewRequired
+    });
 
-    const system = makeSystem(body.memory, taskType);
+    const system = makeSystem(body.memory, taskType) +
+      "\n\n" +
+      (taskType === "coding"
+        ? getAgentInstructions("planning")
+        : getSpecialistInstructions(agentPlan));
 
     /* PROVIDER PREFERENCE */
 
@@ -1436,6 +1485,7 @@ export async function onRequestPost({ request, env }) {
           ? "वेब खोज उपलब्ध नहीं है। Gemini Search कॉन्फ़िगर नहीं है।"
           : "No supported AI provider is configured.",
         taskType,
+        agentPlan,
         searchGrounded: false,
         searchAttempted: false,
         nexusVersion: VERSION,
@@ -1535,6 +1585,7 @@ export async function onRequestPost({ request, env }) {
         provider: "none",
         model: "none",
         taskType,
+        agentPlan,
         searchGrounded: false,
         searchAttempted: researchRequest && providerAttempts.length > 0,
         diagnostics,
@@ -1550,15 +1601,102 @@ export async function onRequestPost({ request, env }) {
       }, 502);
     }
 
+
+    /* LIVE CODING ORCHESTRATION */
+
+    let agentResults = [];
+
+    if (taskType === "coding") {
+      const workflow = await runAgentWorkflow({
+        plan: orchestrationPlan,
+        input: messages,
+        executeAgent: async ({ agent, previousResults }) => {
+          if (agent === "planning") {
+            return { output: result.reply };
+          }
+
+          const remaining = PROVIDER_BUDGET_MS - (now() - requestStarted);
+          if (remaining <= 0) {
+            throw new Error("AGENT_BUDGET_EXHAUSTED");
+          }
+
+          const stageMessages = [
+            ...messages,
+            ...previousResults.map(item => ({
+              role: "assistant",
+              content: "[" + item.agent.toUpperCase() +
+                " OUTPUT]\n" + item.output
+            }))
+          ];
+
+          const stageSystem = makeSystem(body.memory, taskType) +
+            "\n\n" + getAgentInstructions(agent);
+
+          const started = now();
+
+          const stage = await attemptProvider(
+            result.provider,
+            env,
+            stageSystem,
+            stageMessages,
+            images,
+            taskType,
+            Math.min(
+              agent === "supervisor" ? LIMITS.reviewTimeout : LIMITS.timeout,
+              remaining
+            )
+          );
+
+          if (!stage || typeof stage.reply !== "string" || !stage.reply.trim()) {
+            throw new Error("AGENT_EMPTY_OUTPUT");
+          }
+
+          providerAttempts.push({
+            provider: result.provider,
+            agent,
+            status: "success",
+            latencyMs: now() - started
+          });
+
+          return { output: stage.reply };
+        }
+      });
+
+      agentResults = workflow.results;
+
+      if (!workflow.ok || !workflow.finalOutput) {
+        return json({
+          error: "AGENT_WORKFLOW_FAILED",
+          failedAgent: workflow.failedAgent,
+          agentResults,
+          orchestrationPlan,
+          diagnostics,
+          providerAttempts
+        }, 502);
+      }
+
+      result.reply = workflow.finalOutput;
+    }
+
     /* SELF EVALUATION */
 
-    let selfEvaluated = false;
+    let selfEvaluated = taskType === "coding";
     let reviewApplied = false;
-    let reviewStatus = "not_required";
-    let reviewProvider = null;
+    let reviewStatus = taskType === "coding" ? "completed" : "not_required";
+    let reviewProvider = taskType === "coding" ? result.provider : null;
     let finalReply = result.reply;
 
-    if (shouldReview(taskType, messages)) {
+    if (taskType === "coding") {
+      const developerStage = agentResults.find(item => item.agent === "developer");
+      const supervisorStage = agentResults.find(item => item.agent === "supervisor");
+      reviewApplied = Boolean(
+        developerStage &&
+        supervisorStage &&
+        developerStage.output !== supervisorStage.output
+      );
+    }
+
+    if (reviewRequired && taskType !== "coding") {
       reviewStatus = "pending";
       reviewProvider = result.provider;
 
@@ -1619,6 +1757,9 @@ export async function onRequestPost({ request, env }) {
 
       taskMode: safeString(body.taskMode || "auto", 40),
       taskType,
+      agentPlan,
+      orchestrationPlan,
+      agentResults,
       reasoningMode: ENGINE,
 
       fallbackUsed,
