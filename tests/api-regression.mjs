@@ -587,4 +587,208 @@ async function readJson(response) {
   assert.ok(serviceWorker.includes('"/live-voice.js"'));
 }
 
+
+// GEMINI_AGENT_TOOL_ROUNDTRIP_TEST
+// Gemini must execute a planning tool call and receive its result.
+{
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+
+  globalThis.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+
+    if (requests.length === 1) {
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            role: "model",
+            parts: [{
+              functionCall: {
+                id: "gemini-call-123",
+                name: "math_calculate",
+                args: { expression: "12 * 8" }
+              }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    const hasToolResult = body.contents?.some(item =>
+      item.parts?.some(part =>
+        part.functionResponse?.name === "math_calculate"
+      )
+    );
+
+    if (hasToolResult) {
+      const toolPart = body.contents
+        .flatMap(item => item.parts || [])
+        .find(part => part.functionResponse?.name === "math_calculate");
+
+      assert.equal(toolPart.functionResponse.response.result.result, 96);
+      assert.equal(toolPart.functionResponse.id, "gemini-call-123");
+
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: { parts: [{ text: "Planning completed using the calculated result 96." }] }
+        }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    const agentIndex = requests.length;
+    const reply = agentIndex === 3
+      ? "Developer completed the implementation."
+      : "Supervisor reviewed and approved the implementation.";
+
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: { parts: [{ text: reply }] }
+      }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        provider: "gemini",
+        taskMode: "coding",
+        messages: [{
+          role: "user",
+          content: "Write a JavaScript factorial function and calculate 12 * 8."
+        }]
+      })
+    });
+
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        GEMINI_API_KEY: "test-gemini-key"
+      }
+    });
+
+    const data = await readJson(response);
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.ok(data.reply.toLowerCase().includes("supervisor"));
+    assert.ok(requests.length >= 4);
+    assert.ok(requests[0].tools?.[0]?.functionDeclarations?.some(
+      tool => tool.name === "math_calculate"
+    ));
+    assert.ok(requests.some(body =>
+      body.contents?.some(item =>
+        item.parts?.some(part => part.functionResponse)
+      )
+    ));
+
+    console.log("Gemini agent tool round-trip test passed.");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// OPENROUTER_AGENT_TOOL_ROUNDTRIP_TEST
+// OpenRouter must execute a planning tool call and return its tool result.
+{
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+
+  globalThis.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+
+    if (requests.length === 1) {
+      return new Response(JSON.stringify({
+        model: "openrouter/free",
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_math_1",
+              type: "function",
+              function: {
+                name: "math_calculate",
+                arguments: JSON.stringify({ expression: "12 * 8" })
+              }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    const toolMessage = body.messages?.find(item =>
+      item.role === "tool" && item.tool_call_id === "call_math_1"
+    );
+
+    if (toolMessage) {
+      const toolResult = JSON.parse(toolMessage.content);
+      assert.equal(toolResult.result.result, 96);
+
+      return new Response(JSON.stringify({
+        model: "openrouter/free",
+        choices: [{
+          message: {
+            role: "assistant",
+            content: "Planning completed using the calculated result 96."
+          }
+        }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    const agentIndex = requests.length;
+    const reply = agentIndex === 3
+      ? "Developer completed the implementation."
+      : "Supervisor reviewed and approved the implementation.";
+
+    return new Response(JSON.stringify({
+      model: "openrouter/free",
+      choices: [{ message: { role: "assistant", content: reply } }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const request = new Request("https://nexus.test/api/chat", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        provider: "openrouter",
+        taskMode: "coding",
+        messages: [{
+          role: "user",
+          content: "Write a JavaScript factorial function and calculate 12 * 8."
+        }]
+      })
+    });
+
+    const response = await chatPost({
+      request,
+      env: {
+        SAMANTHA_ACCESS_CODE: ACCESS,
+        OPENROUTER_API_KEY: "test-openrouter-key",
+        OPENROUTER_MODEL: "openrouter/free"
+      }
+    });
+
+    const data = await readJson(response);
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.ok(data.reply.toLowerCase().includes("supervisor"));
+    assert.ok(requests.length >= 4);
+    assert.ok(requests[0].tools?.some(
+      tool => tool.function?.name === "math_calculate"
+    ));
+    assert.ok(requests.some(body =>
+      body.messages?.some(item =>
+        item.role === "tool" && item.tool_call_id === "call_math_1"
+      )
+    ));
+
+    console.log("OpenRouter agent tool round-trip test passed.");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 console.log("API regression tests passed.");

@@ -9,6 +9,14 @@ import {
   runAgentWorkflow
 } from "../agents/orchestrator.js";
 import { getSupervisorInstructions } from "../agents/supervisor.js";
+import { executeAgentTool } from "../agents/execution.js";
+import {
+  getProviderTools,
+  parseGeminiToolCalls,
+  parseOpenAIToolCalls,
+  validateProviderToolCalls,
+  MAX_TOOL_CALLS_PER_STAGE
+} from "../agents/provider-tools.js";
 
 "use strict";
 
@@ -1116,6 +1124,23 @@ function isRetryable(error) {
   return status === 408 || status >= 500;
 }
 
+function isAgentStageFallbackEligible(error) {
+  const code = safeString(error?.code, 120);
+
+  // Only provider-side failures may move to another provider.
+  // Tool, permission, validation and execution errors must fail closed.
+  return (
+    code.startsWith("PROVIDER_") ||
+    [
+      "EMPTY_MODEL_RESPONSE",
+      "MODEL_OR_ENDPOINT_NOT_FOUND",
+      "PROVIDER_PAYMENT_OR_CREDIT_LIMIT",
+      "PROVIDER_QUOTA_OR_RATE_LIMIT",
+      "PROVIDER_AUTH_OR_PERMISSION_ERROR"
+    ].includes(code)
+  );
+}
+
 function safeDiagnostic(provider, error) {
   return {
     provider,
@@ -1158,6 +1183,211 @@ async function attemptProvider(
     result.providerLatencyMs = now() - started;
     return result;
 
+  } catch (error) {
+    error.providerLatencyMs = now() - started;
+    throw error;
+  }
+}
+
+
+/* =========================================================
+   LIVE AGENT TOOL EXECUTION
+========================================================= */
+
+async function attemptAgentWithTools(
+  provider, agent, env, system, messages, images, taskType,
+  timeout = LIMITS.timeout
+) {
+  if (!["gemini", "openrouter"].includes(provider) || agent === "research") {
+    return attemptProvider(provider, env, system, messages, images, taskType, timeout);
+  }
+
+  const tools = getProviderTools(agent, provider);
+  if (!tools.length) {
+    return attemptProvider(provider, env, system, messages, images, taskType, timeout);
+  }
+
+  const started = now();
+  const deadline = started + timeout;
+  let totalCalls = 0;
+  const remaining = () => Math.max(1, deadline - now());
+
+  try {
+    if (provider === "gemini") {
+      const apiKey = safeString(env.GEMINI_API_KEY, 500);
+      if (!apiKey) throw makeError("PROVIDER_NOT_CONFIGURED");
+
+      const model = getModel("gemini", env);
+      const url =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) + ":generateContent";
+      const contents = makeGeminiContents(messages, images);
+
+      while (true) {
+        const response = await fetchWithTimeout(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents,
+            tools,
+            generationConfig: {
+              temperature: 0.5,
+              topP: 0.9,
+              maxOutputTokens: getOutputBudget(taskType)
+            }
+          })
+        }, remaining());
+
+        if (!response.ok) {
+          const upstream = await readUpstreamError(response, env);
+          throw makeError(
+            mapProviderError("gemini", response.status),
+            response.status,
+            upstream.message
+          );
+        }
+
+        let data;
+        try {
+          data = await response.json();
+        } catch {
+          throw makeError("PROVIDER_INVALID_JSON", response.status);
+        }
+
+        const candidate = data?.candidates?.[0];
+        const calls = parseGeminiToolCalls(candidate);
+
+        if (!calls.length) {
+          const reply = candidate?.content?.parts
+            ?.map(part => part.text || "").join("").trim();
+
+          if (!reply) throw makeError("EMPTY_MODEL_RESPONSE");
+
+          return {
+            reply,
+            provider: "gemini",
+            model,
+            ...extractGrounding(candidate),
+            providerLatencyMs: now() - started
+          };
+        }
+
+        totalCalls += calls.length;
+        if (totalCalls > MAX_TOOL_CALLS_PER_STAGE) {
+          throw makeError("TOOL_CALL_LIMIT_EXCEEDED");
+        }
+        validateProviderToolCalls(calls);
+
+        if (calls.some(call => !call.providerName)) {
+          throw makeError("INVALID_PROVIDER_TOOL_CALL");
+        }
+
+        contents.push(candidate.content);
+        const responses = calls.map(call => ({
+          functionResponse: {
+            ...(call.id ? { id: call.id } : {}),
+            name: call.providerName,
+            response: {
+              result: executeAgentTool(agent, call.name, call.arguments)
+            }
+          }
+        }));
+
+        contents.push({ role: "user", parts: responses });
+      }
+    }
+
+    const apiKey = safeString(env.OPENROUTER_API_KEY, 500);
+    if (!apiKey) throw makeError("PROVIDER_NOT_CONFIGURED");
+
+    const model = getModel("openrouter", env);
+    const requestMessages = makeOpenAIMessages(system, messages, images);
+
+    while (true) {
+      const response = await fetchWithTimeout(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://samanthaai.pages.dev",
+            "X-Title": "NEXUS AI"
+          },
+          body: JSON.stringify({
+            model,
+            messages: requestMessages,
+            tools,
+            tool_choice: "auto",
+            temperature: 0.6,
+            max_tokens: getOutputBudget(taskType)
+          })
+        },
+        remaining()
+      );
+
+      if (!response.ok) {
+        const upstream = await readUpstreamError(response, env);
+        throw makeError(
+          mapProviderError("openrouter", response.status),
+          response.status,
+          upstream.message
+        );
+      }
+
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw makeError("PROVIDER_INVALID_JSON", response.status);
+      }
+
+      const message = data?.choices?.[0]?.message;
+      const calls = parseOpenAIToolCalls(message);
+
+      if (!calls.length) {
+        const reply = message?.content;
+        if (typeof reply !== "string" || !reply.trim()) {
+          throw makeError("EMPTY_MODEL_RESPONSE");
+        }
+
+        return {
+          reply: reply.trim(),
+          provider: "openrouter",
+          model: safeString(data.model || model, 200),
+          sources: [],
+          searchQueries: [],
+          searchGrounded: false,
+          searchAttempted: false,
+          providerLatencyMs: now() - started
+        };
+      }
+
+      totalCalls += calls.length;
+      if (totalCalls > MAX_TOOL_CALLS_PER_STAGE) {
+        throw makeError("TOOL_CALL_LIMIT_EXCEEDED");
+      }
+      validateProviderToolCalls(calls);
+
+      const ids = calls.map(call => call.id);
+      if (ids.some(id => !id) || new Set(ids).size !== ids.length) {
+        throw makeError("INVALID_PROVIDER_TOOL_CALL");
+      }
+
+      requestMessages.push(message);
+      for (const call of calls) {
+        const result = executeAgentTool(agent, call.name, call.arguments);
+        requestMessages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: JSON.stringify({ result })
+        });
+      }
+    }
   } catch (error) {
     error.providerLatencyMs = now() - started;
     throw error;
@@ -1512,15 +1742,15 @@ export async function onRequestPost({ request, env }) {
         const attemptStarted = now();
 
         try {
-          result = await attemptProvider(
-            provider,
-            env,
-            system,
-            messages,
-            images,
-            taskType,
-            Math.min(LIMITS.timeout, remainingBudget)
-          );
+          result = taskType === "coding"
+            ? await attemptAgentWithTools(
+                provider, "planning", env, system, messages, images,
+                taskType, Math.min(LIMITS.timeout, remainingBudget)
+              )
+            : await attemptProvider(
+                provider, env, system, messages, images, taskType,
+                Math.min(LIMITS.timeout, remainingBudget)
+              );
 
           if (
             taskType === "research" &&
@@ -1605,6 +1835,7 @@ export async function onRequestPost({ request, env }) {
     /* LIVE CODING ORCHESTRATION */
 
     let agentResults = [];
+    let codingReviewProvider = result.provider;
 
     if (taskType === "coding") {
       const workflow = await runAgentWorkflow({
@@ -1640,31 +1871,93 @@ export async function onRequestPost({ request, env }) {
           const stageSystem = makeSystem(body.memory, taskType) +
             "\n\n" + getAgentInstructions(agent);
 
-          const started = now();
-
-          const stage = await attemptProvider(
+          const stageProviders = [
             result.provider,
-            env,
-            stageSystem,
-            stageMessages,
-            images,
-            taskType,
-            Math.min(
-              agent === "supervisor" ? LIMITS.reviewTimeout : LIMITS.timeout,
-              remaining
-            )
-          );
+            ...providers.filter(provider => provider !== result.provider)
+          ];
 
-          if (!stage || typeof stage.reply !== "string" || !stage.reply.trim()) {
-            throw new Error("AGENT_EMPTY_OUTPUT");
+          let stage = null;
+          let stageProvider = null;
+          let lastStageError = null;
+
+          for (const provider of stageProviders) {
+            const remainingBudget =
+              PROVIDER_BUDGET_MS - (now() - requestStarted);
+
+            if (remainingBudget <= 0) {
+              lastStageError = makeError("PROVIDER_TIMEOUT", 504);
+              break;
+            }
+
+            const started = now();
+
+            try {
+              stage = await attemptAgentWithTools(
+                provider,
+                agent,
+                env,
+                stageSystem,
+                stageMessages,
+                images,
+                taskType,
+                Math.min(
+                  agent === "supervisor"
+                    ? LIMITS.reviewTimeout
+                    : LIMITS.timeout,
+                  remainingBudget
+                )
+              );
+
+              if (
+                !stage ||
+                typeof stage.reply !== "string" ||
+                !stage.reply.trim()
+              ) {
+                throw makeError("EMPTY_MODEL_RESPONSE");
+              }
+
+              stageProvider = provider;
+
+              if (agent === "supervisor") {
+                codingReviewProvider = provider;
+              }
+
+              providerAttempts.push({
+                provider,
+                agent,
+                status: "success",
+                latencyMs: now() - started
+              });
+
+              if (provider !== result.provider) {
+                fallbackUsed = true;
+              }
+
+              break;
+
+            } catch (error) {
+              lastStageError = error;
+
+              diagnostics.push(safeDiagnostic(provider, error));
+
+              providerAttempts.push({
+                provider,
+                agent,
+                status: "failed",
+                latencyMs: now() - started,
+                code: safeString(error.code || "AGENT_STAGE_FAILED", 120),
+                httpStatus: Number(error.status) || 0
+              });
+
+              if (!isAgentStageFallbackEligible(error)) {
+                throw error;
+              }
+            }
           }
 
-          providerAttempts.push({
-            provider: result.provider,
-            agent,
-            status: "success",
-            latencyMs: now() - started
-          });
+          if (!stageProvider || !stage?.reply?.trim()) {
+            throw lastStageError || makeError("AGENT_STAGE_FAILED", 502);
+          }
 
           return { output: stage.reply };
         }
@@ -1691,7 +1984,7 @@ export async function onRequestPost({ request, env }) {
     let selfEvaluated = taskType === "coding";
     let reviewApplied = false;
     let reviewStatus = taskType === "coding" ? "completed" : "not_required";
-    let reviewProvider = taskType === "coding" ? result.provider : null;
+    let reviewProvider = taskType === "coding" ? codingReviewProvider : null;
     let finalReply = result.reply;
 
     if (taskType === "coding") {
